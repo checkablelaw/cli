@@ -73,7 +73,7 @@ If a check passes where it should fail, report it privately, as [the security po
 
 ## Licence
 
-The code is under the Apache License 2.0. See [the licence](LICENSE). The binary carries schemas and annexes of VLRS and VCRS, which are under CC BY 4.0. [The notice](NOTICE) names them. [A separate notice](.github/assets/NOTICE.md) covers the names in `.github/assets`.
+The code is under the Apache License 2.0. See [the licence](LICENSE). The binary carries schemas and annexes of VLRS and VCRS, which are under CC BY 4.0. [The notice](NOTICE) names them, and holds the licence texts of the crates in the binary. [A separate notice](.github/assets/NOTICE.md) covers the names in `.github/assets`.
 
 ## Part of Checkable Law
 
