@@ -729,11 +729,19 @@ fn law_fails_a_citation_whose_span_leaves_the_document_with_or_without_a_span_fi
     let fingerprint = checkable_seal::Fingerprint::of(document.as_bytes());
     let cache = scratch_dir("span-cache");
     std::fs::write(cache.join(format!("blob-{}", fingerprint.hex())), document).unwrap();
-    for (start, end, inside) in [
-        (17, length, true),
-        (17, length + 1, false),
-        (length + 1, length + 2, false),
-        (30, 20, false),
+    for (start, end, problem) in [
+        (17, length, None),
+        (
+            17,
+            length + 1,
+            Some("the span 17..54 lies outside the document of 53 bytes"),
+        ),
+        (
+            length + 1,
+            length + 2,
+            Some("the span 54..55 lies outside the document of 53 bytes"),
+        ),
+        (30, 20, Some("the span 30..20 ends before it starts")),
     ] {
         let cut = document.get(start..end).unwrap_or_default();
         let stated = format!(
@@ -751,14 +759,11 @@ fn law_fails_a_citation_whose_span_leaves_the_document_with_or_without_a_span_fi
             let said = stdout(&out);
             assert_eq!(
                 out.status.code(),
-                Some(i32::from(!inside)),
+                Some(i32::from(problem.is_some())),
                 "{start}..{end}{of_span}: {said}"
             );
-            assert_eq!(
-                said.contains("lies outside the document of 53 bytes"),
-                !inside,
-                "{said}"
-            );
+            assert_eq!(said.lines().nth(3).map(str::trim), problem, "{said}");
+            assert_eq!(said.contains("span re-hashed"), !of_span.is_empty(), "{said}");
         }
     }
 }

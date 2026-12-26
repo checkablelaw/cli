@@ -222,10 +222,7 @@ impl<'a> Vectors<'a> {
             self.source(name, s, publisher, report, &mut problems);
         }
         report.report(
-            format!(
-                "{name} {} citation(s): fingerprint and span re-hashed from the publisher bytes",
-                cites.len()
-            ),
+            format!("{name} {} citation(s): {}", cites.len(), rehashed(&cites)),
             problems,
         );
         row
@@ -288,11 +285,8 @@ impl<'a> Vectors<'a> {
     /// Checks a citation: its schema, then the check of core 5.4 against the publisher's bytes.
     pub fn check_citation(&self, name: &str, c: &Value, publisher: &mut dyn Publisher, report: &mut Report) {
         self.check_schema(name, "citation.schema.json", c, report);
-        let rehashed = self.citation(c, publisher).err().into_iter().collect();
-        report.report(
-            format!("{name}: fingerprint and span re-hashed from the publisher bytes"),
-            rehashed,
-        );
+        let problems = self.citation(c, publisher).err().into_iter().collect();
+        report.report(format!("{name}: {}", rehashed(&[c])), problems);
     }
 
     /// Checks a reference: its schema, the replay of its resolution where it has one, and every citation it rests on.
@@ -311,10 +305,7 @@ impl<'a> Vectors<'a> {
             .collect();
         let problems = cites.iter().filter_map(|c| self.citation(c, publisher).err()).collect();
         report.report(
-            format!(
-                "{name} {} citation(s): fingerprint and span re-hashed from the publisher bytes",
-                cites.len()
-            ),
+            format!("{name} {} citation(s): {}", cites.len(), rehashed(&cites)),
             problems,
         );
     }
@@ -543,6 +534,21 @@ fn text<'v>(v: &'v Value, name: &str) -> Option<&'v str> {
     v.get(name).and_then(Value::as_str)
 }
 
+/// What the check of core 5.4 compares for these citations: the fingerprint of a span is optional.
+fn rehashed(cites: &[&Value]) -> String {
+    let unstated = cites
+        .iter()
+        .filter(|c| c.at(&["span", "fingerprint"]).is_none())
+        .count();
+    if unstated == 0 {
+        return "fingerprint and span re-hashed from the publisher bytes".into();
+    }
+    format!(
+        "fingerprint re-hashed from the publisher bytes; {unstated} of {} span(s) checked for bounds only, with no fingerprint stated",
+        cites.len()
+    )
+}
+
 fn span(s: &Value, length: usize) -> Result<std::ops::Range<usize>, String> {
     let bound = |name: &str| {
         s.get(name)
@@ -554,7 +560,10 @@ fn span(s: &Value, length: usize) -> Result<std::ops::Range<usize>, String> {
     };
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let (start, end) = (start as usize, end as usize);
-    if start > end || end > length {
+    if start > end {
+        return Err(format!("the span {start}..{end} ends before it starts"));
+    }
+    if end > length {
         return Err(format!(
             "the span {start}..{end} lies outside the document of {length} bytes"
         ));
@@ -1305,5 +1314,9 @@ mod tests {
         let replay = report.lines.iter().find(|l| l.label.starts_with("r replay")).unwrap();
         assert_eq!(replay.status, Status::Fail);
         assert_eq!(replay.problems, ["the target has no regulation"]);
+        assert_eq!(
+            report.lines.last().unwrap().label,
+            "r 1 citation(s): fingerprint re-hashed from the publisher bytes; 1 of 1 span(s) checked for bounds only, with no fingerprint stated"
+        );
     }
 }
