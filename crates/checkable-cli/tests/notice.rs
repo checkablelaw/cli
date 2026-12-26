@@ -8,7 +8,7 @@ use std::process::Command;
 
 /// The files that neither the toolchain nor a crate carries, and the hash of each text as NOTICE has it: with one line
 /// end at its end.
-const FROM_ELSEWHERE: [(&str, &str); 6] = [
+const FROM_ELSEWHERE: [(&str, &str); 8] = [
     (
         "musl 1.2.3: COPYRIGHT",
         "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af",
@@ -32,6 +32,14 @@ const FROM_ELSEWHERE: [(&str, &str); 6] = [
     (
         "aws-lc 5.12.0: third_party/s2n-bignum/s2n-bignum-imported/NOTICE",
         "d4290ed64c2edd0fce1d84e3f9dfb2881240fe534def76b8cd29ed6af683e287",
+    ),
+    (
+        "winnow 1.0.5: COPYRIGHT",
+        "472ecdadaee65c564f323a4fcb3f1ef21a23bd51dddb6d8d336f32122a680cd1",
+    ),
+    (
+        "compiler_builtins 0.1.158: libm/LICENSE.txt",
+        "3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7",
     ),
 ];
 
@@ -144,29 +152,58 @@ fn texts_of(name: &str, folder: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Every copyright line in the source files of a crate, without its comment marks.
-fn copyright_lines(folder: &Path, found: &mut BTreeSet<String>) {
+/// The lines of every source file in a folder, without their comment marks.
+fn sources(folder: &Path, found: &mut Vec<Vec<String>>) {
     for entry in fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            copyright_lines(&path, found);
+            sources(&path, found);
         } else if path
             .extension()
             .is_some_and(|end| ["c", "h", "S", "inc", "pl", "rs"].iter().any(|source| end == *source))
         {
             let text = fs::read(&path).unwrap();
-            found.extend(
-                String::from_utf8_lossy(&text)
-                    .lines()
-                    .map(|line| line.trim_start_matches(|c: char| !c.is_ascii_alphanumeric()))
-                    .filter(|line| line.starts_with("Copyright "))
-                    .map(|line| {
-                        line.trim_end_matches(|c: char| c.is_ascii_whitespace() || c == '*' || c == '/')
-                            .to_string()
-                    }),
-            );
+            let lines = String::from_utf8_lossy(&text)
+                .lines()
+                .map(|line| {
+                    line.trim_start_matches(|c: char| !c.is_ascii_alphanumeric())
+                        .trim_end_matches(|c: char| c.is_ascii_whitespace() || c == '*' || c == '/')
+                        .to_string()
+                })
+                .collect();
+            found.push(lines);
         }
     }
+}
+
+/// What NOTICE has to hold from the source files of a crate: every copyright line, since a licence file often doesn't
+/// name every holder, and from the mathematics of the standard library the notices of Sun and FreeBSD as a whole, since
+/// their terms are in no licence file.
+fn holders_of(name: &str, folder: &Path) -> Vec<(String, String)> {
+    let mut files = Vec::new();
+    sources(folder, &mut files);
+    let entry = format!("  {name}: the copyright lines in its source files");
+    let lines = files.iter().flatten().filter(|line| line.starts_with("Copyright "));
+    let mut wanted: Vec<_> = lines.map(|line| (entry.clone(), line.clone())).collect();
+    if name.starts_with("compiler_builtins ") {
+        let entry = format!("  {name}: the notices in its source files");
+        let before = wanted.len();
+        for file in &files {
+            for (end, _) in file
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| line.ends_with("is preserved.") || line.ends_with("SUCH DAMAGE."))
+            {
+                let start = file[..end]
+                    .iter()
+                    .rposition(|line| line.starts_with("Copyright "))
+                    .unwrap();
+                wanted.push((entry.clone(), file[start..=end].join("\n")));
+            }
+        }
+        assert!(wanted.len() > before, "{name} has no notices of Sun or FreeBSD");
+    }
+    wanted
 }
 
 #[test]
@@ -180,14 +217,7 @@ fn the_notice_carries_the_licence_texts_of_everything_in_a_release_binary() {
     });
     let mut wanted: Vec<(String, String)> = crates.iter().flat_map(|name| texts_of(name, &folders[name])).collect();
 
-    // The licence of aws-lc doesn't name every holder whose files it takes in, such as Joshua E. Hill and Cloudflare.
-    for name in crates.iter().filter(|name| name.starts_with("aws-lc-")) {
-        let mut holders = BTreeSet::new();
-        copyright_lines(&folders[name], &mut holders);
-        assert!(!holders.is_empty(), "{name} names no copyright holders");
-        let entry = format!("  {name}: the copyright lines in its source files");
-        wanted.extend(holders.into_iter().map(|line| (entry.clone(), line)));
-    }
+    wanted.extend(crates.iter().flat_map(|name| holders_of(name, &folders[name])));
     let aws_lc_sys = crates.iter().find(|name| name.starts_with("aws-lc-sys ")).unwrap();
     let base = fs::read_to_string(folders[aws_lc_sys].join("aws-lc/include/openssl/base.h")).unwrap();
     let aws_lc = base
@@ -229,7 +259,36 @@ fn the_notice_carries_the_licence_texts_of_everything_in_a_release_binary() {
     let of_std = locked(&asked("cargo", &library, &metadata));
     for name in &std {
         wanted.extend(texts_of(name, &of_std[name]));
+        wanted.extend(holders_of(name, &of_std[name]));
     }
+    for folder in ["alloc", "core", "std", "backtrace", "stdarch/crates/core_arch"] {
+        wanted.extend(holders_of(&rust, &library.join(folder).join("src")));
+    }
+    assert!(
+        !notice.contains("Free Software Foundation, Inc."),
+        "NOTICE names the holder of GCC's headers, which a generator in the library's sources reads and no binary has"
+    );
+
+    let upstream = fs::read_to_string(root().join(".github/notice-upstream.tsv")).unwrap();
+    let checked: BTreeSet<&str> = upstream.lines().skip(1).collect();
+    let unchecked: Vec<&String> = (crates.iter().map(|name| (name, &folders[name])))
+        .chain(std.iter().map(|name| (name, &of_std[name])))
+        .filter(|(name, folder)| {
+            let origin = parse(&fs::read(folder.join(".cargo_vcs_info.json")).unwrap()).unwrap();
+            let commit = origin
+                .get("git")
+                .and_then(|git| git.get("sha1"))
+                .and_then(Value::as_str);
+            let start = format!("{name}\t{}\t", commit.unwrap());
+            !checked.iter().any(|line| line.starts_with(&start))
+        })
+        .map(|(name, _)| name)
+        .collect();
+    let aws_lc_too = checked.iter().any(|line| line.starts_with(&format!("{aws_lc}\t")));
+    assert!(
+        unchecked.is_empty() && aws_lc_too && checked.len() == crates.union(&std).count() + 1,
+        "the repositories in .github/notice-upstream.tsv aren't those of the crates; run .github/notice.sh: {unchecked:?}"
+    );
     for (folder, files) in [
         (
             sysroot,

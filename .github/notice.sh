@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Rewrites the last part of NOTICE: the licence texts of all code by others in a release binary, copied from its own
 # files. These are the crates at the versions in Cargo.lock, the standard library of the Rust that release.yml pins,
-# with its crates, musl, and what the crates of aws-lc leave out. Needs jq, rustup and the network.
-# crates/checkable-cli/tests/notice.rs tests the result.
+# with its crates, and musl. Then it searches the repository of every crate, at the commit it was published from, and
+# writes to notice-upstream.tsv which licence files there NOTICE doesn't hold. Read that list: a file that belongs to
+# code in the binary goes in upstream_files. Needs jq, rustup and the network. crates/checkable-cli/tests/notice.rs tests
+# the result.
 set -euo pipefail
 shopt -s inherit_errexit
 export LC_ALL=C
@@ -13,13 +15,15 @@ cd "$(dirname "$0")/.."
 musl=1.2.3
 musl_sha256=7d5b0b6062521e4627e099e4c9dc8248d32a30285e959b7eecaa780cf8cfd4a4
 
-aws_lc_rs=1.19.0
+# Files that a repository has and its crate leaves out: name, version, SHA-256, repository and tag or commit, file.
 aws_lc=5.12.0
-aws_files="aws-lc-rs $aws_lc_rs 38959e06d4e48e85ff548e145c944ea8094d227d8ce7fb8cdba0de478de128a5 NOTICE
-aws-lc $aws_lc f97c469fa666b51b3dae2e1530504a5ee73bbf47b980aa76746d26c271dd591d NOTICE
-aws-lc $aws_lc 088d208b9d22530691f1e9406a85dd7f6f5a42e3cf23d3d6df6582408e3840f7 third_party/jitterentropy/jitterentropy-library/LICENSE
-aws-lc $aws_lc 41c6380384dc6065456d01405ef0b43e5fe39ba1bccc4ec67801cc66142728e5 third_party/s2n-bignum/s2n-bignum-imported/LICENSE
-aws-lc $aws_lc d4290ed64c2edd0fce1d84e3f9dfb2881240fe534def76b8cd29ed6af683e287 third_party/s2n-bignum/s2n-bignum-imported/NOTICE"
+upstream_files="aws-lc-rs 1.19.0 38959e06d4e48e85ff548e145c944ea8094d227d8ce7fb8cdba0de478de128a5 aws/aws-lc-rs/v1.19.0 NOTICE
+aws-lc $aws_lc f97c469fa666b51b3dae2e1530504a5ee73bbf47b980aa76746d26c271dd591d aws/aws-lc/v$aws_lc NOTICE
+aws-lc $aws_lc 088d208b9d22530691f1e9406a85dd7f6f5a42e3cf23d3d6df6582408e3840f7 aws/aws-lc/v$aws_lc third_party/jitterentropy/jitterentropy-library/LICENSE
+aws-lc $aws_lc 41c6380384dc6065456d01405ef0b43e5fe39ba1bccc4ec67801cc66142728e5 aws/aws-lc/v$aws_lc third_party/s2n-bignum/s2n-bignum-imported/LICENSE
+aws-lc $aws_lc d4290ed64c2edd0fce1d84e3f9dfb2881240fe534def76b8cd29ed6af683e287 aws/aws-lc/v$aws_lc third_party/s2n-bignum/s2n-bignum-imported/NOTICE
+winnow 1.0.5 472ecdadaee65c564f323a4fcb3f1ef21a23bd51dddb6d8d336f32122a680cd1 winnow-rs/winnow/21b3ab2535a675768a170a851efda83253b9eb21 COPYRIGHT
+compiler_builtins 0.1.158 3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7 rust-lang/compiler-builtins/a4c748f72a1dce652cc3e41c3a8425731bd1519a libm/LICENSE.txt"
 
 heading='Licences of the code by others in the check binary'
 work=$(mktemp -d)
@@ -52,6 +56,29 @@ add_all() {
   add "$1" "$2" "${files[@]}"
 }
 
+# source_lines <folder>...: the lines of their source files without the comment marks. C++ is left out: only aws-lc-sys
+# has it, as a TLS library that it doesn't build for check.
+source_lines() {
+  find "$@" -type f -regextype posix-extended -regex '.*\.(c|h|S|inc|pl|rs)' -print0 | sort -z |
+    xargs -0 -r sed -E 's/^[^[:alnum:]]*//; s/[[:space:]*\/]*$//'
+}
+
+# add_holders <name and version> <folder>...: the copyright lines in its source files, since a licence file often doesn't
+# name every holder. The mathematics of the standard library also has notices of Sun and FreeBSD, whose terms are in no
+# licence file, so those are copied as a whole.
+add_holders() {
+  local name=$1 own=$work/holders/$1
+  local lines="the copyright lines in its source files" notices="the notices in its source files"
+  shift
+  mkdir -p "$own"
+  source_lines "$@" | grep -a '^Copyright ' | sort -u > "$own/$lines" || return 0
+  add "$name" "$own" "$lines"
+  [[ $name = compiler_builtins\ * ]] || return 0
+  source_lines "$@" | awk '/^Copyright / { notice = "" } { notice = notice $0 "\n" }
+    /(is preserved|SUCH DAMAGE)\.$/ { if (!seen[notice]++) print notice; notice = "" }' > "$own/$notices"
+  add "$name" "$own" "$notices"
+}
+
 # add_crates <cargo> <option>...: every crate from a registry that a target's 'cargo tree' has. The library's own crates
 # and check's have a folder behind them there.
 add_crates() {
@@ -62,12 +89,14 @@ add_crates() {
   done | sed 's/ (\*)$//' | awk 'NF == 2 { sub(/^v/, "", $2); print $1 " " $2 }' | sort -u > "$work/built-in"
   [ -s "$work/built-in" ] || fail "'$cargo tree' names no crates"
   $cargo metadata --format-version 1 --locked --all-features |
-    jq -r '.packages[] | select(.source) | "\(.name) \(.version)\t\(.manifest_path | rtrimstr("/Cargo.toml"))"' |
+    jq -r '.packages[] | select(.source) | "\(.name) \(.version)\t\(.manifest_path | rtrimstr("/Cargo.toml"))\t\(.repository)"' |
     sort > "$work/locked"
   while read -r name; do
     folder=$(awk -F '\t' -v name="$name" '$1 == name { print $2 }' "$work/locked")
     [ -n "$folder" ] || fail "'$cargo metadata' doesn't have $name"
     add_all "$name" "$folder"
+    add_holders "$name" "$folder"
+    awk -F '\t' -v name="$name" '$1 == name' "$work/locked" >> "$work/crates"
   done < "$work/built-in"
 }
 
@@ -77,29 +106,16 @@ rust=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' .github/workflows/release.yml | s
 
 add_crates cargo -p checkable-cli
 
-# aws-lc-rs and aws-lc-sys come without the NOTICE files of their repositories and without two licences that the LICENSE
-# of aws-lc refers to. That LICENSE doesn't name every holder either, so the copyright lines come from the source files.
-# Its C++ files are left out: they are a TLS library that aws-lc-sys doesn't build for check.
-for name in aws-lc-rs aws-lc-sys; do
-  folder=$(awk -F '\t' -v name="$name " 'index($1, name) == 1 { print $2 }' "$work/locked")
-  version=${folder##*"$name"-}
-  file="the copyright lines in its source files"
-  mkdir -p "$work/$name"
-  grep -rhaE '^[^[:alnum:]]*Copyright ' "$folder" --include=*.{c,h,S,inc,pl,rs} |
-    sed -E 's/^[^[:alnum:]]*//; s/[[:space:]*\/]*$//' | sort -u > "$work/$name/$file"
-  add "$name $version" "$work/$name" "$file"
-  [ "$name" = aws-lc-rs ] || continue
-  [ "$version" = "$aws_lc_rs" ] || fail "Cargo.lock has aws-lc-rs $version: change its version and hash in $0"
-done
+folder=$(awk -F '\t' '$1 ~ /^aws-lc-sys / { print $2 }' "$work/crates")
 grep -qxF "#define AWSLC_VERSION_NUMBER_STRING \"$aws_lc\"" "$folder/aws-lc/include/openssl/base.h" ||
   fail "aws-lc-sys has another aws-lc than $aws_lc: change its version and hashes in $0"
-while read -r name version hash file; do
+while read -r name version hash source file; do
   mkdir -p "$work/$name-$version/$(dirname "$file")"
-  curl -fsSL -o "$work/$name-$version/$file" "https://raw.githubusercontent.com/aws/$name/v$version/$file"
+  curl -fsSL -o "$work/$name-$version/$file" "https://raw.githubusercontent.com/$source/$file"
   [ "$(sha256sum < "$work/$name-$version/$file" | cut -d ' ' -f 1)" = "$hash" ] ||
     fail "$file of $name $version has another hash"
   add "$name $version" "$work/$name-$version" "$file"
-done <<< "$aws_files"
+done <<< "$upstream_files"
 
 rustup toolchain install "$rust" --profile minimal --component rust-src >&2
 musl_targets=$(grep musl <<< "$targets")
@@ -111,6 +127,10 @@ here=$PWD
 cd "$source/library"
 RUSTC_BOOTSTRAP=1 add_crates "cargo +$rust" -p std -F backtrace,panic-unwind
 cd "$here"
+while read -r name version _; do
+  [ "$name" = aws-lc ] || grep -qF "$name $version"$'\t' "$work/crates" ||
+    fail "no binary has $name $version: change its version and hash in $0"
+done <<< "$upstream_files"
 
 page=share/doc/rust/COPYRIGHT-library.html
 mkdir -p "$work/own/$(dirname "$page")"
@@ -123,6 +143,8 @@ add "rust $rust" "$sysroot" share/doc/rust/licenses/{Apache-2.0,MIT,Unicode-3.0}
 mapfile -t files < <(cd "$source" && find library src/llvm-project/libunwind \
   -path '*/crates' -prune -o -type f -iname 'licen[cs]e*' -print | sort)
 add "rust $rust" "$source" "${files[@]}"
+# Not the whole library: its folder also has tools and tests, such as a generator with headers of GCC.
+add_holders "rust $rust" "$source"/library/{alloc,core,std,backtrace,stdarch/crates/core_arch}/src
 
 for target in $musl_targets; do
   strings -a "$sysroot/lib/rustlib/$target/lib/self-contained/libc.a" | grep -cxF "$musl" > /dev/null ||
@@ -147,8 +169,9 @@ line=$(printf '=%.0s' {1..80})
   echo "$musl. Each text is copied from the files named above it. Where code comes under a"
   echo "choice of licences, all of its texts are here, with one exception: aws-lc passes on"
   echo "the Jitter Entropy library under its BSD licence and not under the GPL 2, so the"
-  echo "text of the GPL isn't here. The files of aws-lc $aws_lc and the NOTICE of aws-lc-rs"
-  echo "come from their repositories on GitHub. The COPYRIGHT of musl is the one in"
+  echo "text of the GPL isn't here. The files of aws-lc $aws_lc, the NOTICE of aws-lc-rs, the"
+  echo "COPYRIGHT of winnow and the licence of libm in compiler_builtins come from their"
+  echo "repositories on GitHub. The COPYRIGHT of musl is the one in"
   echo "musl-$musl.tar.gz, which has the SHA-256"
   echo "$musl_sha256."
   while read -r text; do
@@ -160,3 +183,46 @@ line=$(printf '=%.0s' {1..80})
   done < "$work/texts"
 } > "$work/NOTICE"
 cat "$work/NOTICE" > NOTICE
+
+# fetch <repository> <commit>: only its files that look like a licence, a notice or a list of holders
+fetch() {
+  local folder=$work/upstream/$2
+  [ ! -d "$folder" ] || return 0
+  git init -q "$folder"
+  git -C "$folder" remote add origin "$1"
+  git -C "$folder" config core.ignoreCase true
+  git -C "$folder" sparse-checkout set --no-cone '*licen[cs]e*' '*notice*' '*copying*' '*copyright*' '*authors*' \
+    '*contributors*' '*credits*' '*patents*'
+  git -C "$folder" fetch -q --depth 1 --filter=blob:none origin "$2"
+  git -C "$folder" -c advice.detachedHead=false checkout -q "$2"
+}
+
+# search <name and version> <repository> <commit>: a line for notice-upstream.tsv
+search() {
+  local file text lacks=()
+  while read -r file; do
+    text=$(tr -s '[:space:]' ' ' < "$work/upstream/$3/$file")
+    [[ $notice == *"${text% }"* ]] || lacks+=("$file")
+  done < <(cd "$work/upstream/$3" && find . -name .git -prune -o -type f -regextype posix-extended \
+    -iregex '.*/[^/]*(licen[cs]e|notice|copying|copyright|authors|contributors|credits|patents)[^/]*' \
+    ! -iregex '.*\.(rs|c|h|cc|go|py|pl|sh|js|json|toml|ya?ml|html)' -print | sed 's/^\.\///' | sort)
+  printf '%s\t%s\t%s\t%s\n' "$1" "$3" "$2" "${lacks[*]:--}"
+}
+
+notice=$(tr -s '[:space:]' ' ' < NOTICE)
+sort -u "$work/crates" | while IFS=$'\t' read -r name folder repository; do
+  repository=${repository%/tree/*}
+  repository=${repository%/}
+  commit=$(jq -r .git.sha1 "$folder/.cargo_vcs_info.json")
+  fetch "$repository" "$commit"
+  search "$name" "$repository" "$commit"
+  [[ $name = aws-lc-sys\ * ]] || continue
+  repository=https://github.com/aws/aws-lc
+  commit=$(git -C "$work/upstream/$commit" rev-parse HEAD:aws-lc-sys/aws-lc)
+  fetch "$repository" "$commit"
+  search "aws-lc $aws_lc" "$repository" "$commit"
+done > "$work/upstream.tsv"
+{
+  printf 'crate\tcommit\trepository\tlicence files there that NOTICE does not hold\n'
+  cat "$work/upstream.tsv"
+} > .github/notice-upstream.tsv
