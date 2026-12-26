@@ -723,6 +723,47 @@ fn law_names_the_kind_of_file_it_took() {
 }
 
 #[test]
+fn law_fails_a_citation_whose_span_leaves_the_document_with_or_without_a_span_fingerprint() {
+    let document = "An invented law. Article 1. Lanterns are lit at dusk.";
+    let length = document.len();
+    let fingerprint = checkable_seal::Fingerprint::of(document.as_bytes());
+    let cache = scratch_dir("span-cache");
+    std::fs::write(cache.join(format!("blob-{}", fingerprint.hex())), document).unwrap();
+    for (start, end, inside) in [
+        (17, length, true),
+        (17, length + 1, false),
+        (length + 1, length + 2, false),
+        (30, 20, false),
+    ] {
+        let cut = document.get(start..end).unwrap_or_default();
+        let stated = format!(
+            r#","fingerprint":"{}""#,
+            checkable_seal::Fingerprint::of(cut.as_bytes())
+        );
+        for of_span in ["", &stated] {
+            let citation = scratch(
+                "span.json",
+                &format!(
+                    r#"{{"register":"x","jurisdiction":"xx","regulation":"X-1","rendition":"1","unit":{{"kind":"article","number":"1"}},"fingerprint":"{fingerprint}","span":{{"start":{start},"end":{end}{of_span}}},"publisher_url":"https://example.invalid/x","basis":"mechanical"}}"#
+                ),
+            );
+            let out = check(&["law", citation.to_str().unwrap(), "--cache", cache.to_str().unwrap()]);
+            let said = stdout(&out);
+            assert_eq!(
+                out.status.code(),
+                Some(i32::from(!inside)),
+                "{start}..{end}{of_span}: {said}"
+            );
+            assert_eq!(
+                said.contains("lies outside the document of 53 bytes"),
+                !inside,
+                "{said}"
+            );
+        }
+    }
+}
+
+#[test]
 fn law_refuses_a_bare_hex_fingerprint_in_a_fault_row() {
     let row = scratch(
         "bare.json",

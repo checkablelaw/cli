@@ -431,8 +431,9 @@ impl<'a> Vectors<'a> {
             return Err(format!("the bytes at hand for {url} are not {fingerprint}"));
         }
         let cut = c.get("span").ok_or("a citation has no span")?;
+        let range = span(cut, bytes.len())?;
         if let Some(want) = text(cut, "fingerprint")
-            && Fingerprint::of(&bytes[span(cut, bytes.len())?]).to_string() != want
+            && Fingerprint::of(&bytes[range]).to_string() != want
         {
             return Err(format!("the span of {fingerprint} is not {want}"));
         }
