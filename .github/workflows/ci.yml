@@ -91,6 +91,20 @@ jobs:
       - run: .github/release-test.sh
       - run: .github/retry-test.sh
 
+  build:
+    name: Release build in two folders
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the Rust of a release and musl's C compiler
+        run: |
+          version=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' .github/workflows/release.yml | sort -u)
+          rustup toolchain install "$version" --profile minimal --target x86_64-unknown-linux-musl
+          sudo apt-get update --quiet
+          sudo apt-get install --yes --quiet musl-tools
+      - run: .github/build-test.sh
+
   audit:
     name: Security audit
     runs-on: ubuntu-latest

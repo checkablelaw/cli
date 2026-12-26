@@ -53,7 +53,7 @@ This leaves out the `fetch` feature, so the binary has no `--fetch` and no code 
 - `SHA256SUMS`, one fingerprint per binary. See [fingerprints](fingerprints.md).
 - `NOTICE`, since every binary carries the schemas of VLRS and VCRS and VCRS's annexes, which are CC BY 4.0. It also holds the licence texts of the other code in a release binary: the crates, Rust's standard library and musl. After a change to `Cargo.lock` or to the Rust in `.github/workflows/release.yml`, run `.github/notice.sh`, which copies them again and needs `jq`, `rustup` and the network. `cargo test` fails when a text is missing.
 
-The release workflow builds with one exact Rust, 1.88.0, because another version gives other bytes.
+The release workflow builds with one exact Rust, 1.88.0, because another version gives other bytes. It runs `.github/build.sh <target>`, which also replaces the paths of your machine, so that another folder gives the same bytes. `.github/build-test.sh` tests that on Linux. The C compiler still counts: GCC 13 and GCC 14 give different bytes.
 
 A version with a SemVer pre-release part, such as `0.2.0-beta.1`, becomes a pre-release on GitHub, so it is never the latest release. After 0.1.0, the release workflow never changes a release that exists. Don't run the workflow for 0.1.0 again: GitHub then uses the workflow of that tag, which replaces the published files. When a run stops halfway and leaves a draft, delete the draft on GitHub and run the workflow again.
 

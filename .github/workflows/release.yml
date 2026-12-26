@@ -60,7 +60,7 @@ jobs:
           echo "CC_${TARGET//-/_}=musl-gcc" >> "$GITHUB_ENV"
         env:
           TARGET: ${{ matrix.target }}
-      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - run: .github/build.sh ${{ matrix.target }}
       - name: Run the binary
         run: |
           cp "target/${{ matrix.target }}/release/check" "$NAME"
