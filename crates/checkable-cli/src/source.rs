@@ -279,30 +279,39 @@ fn reader(root: &Path) -> Result<String, Stop> {
 }
 
 fn cargo_build(project: &str) -> Result<(), Stop> {
-    let target = Path::new(project).join("target");
-    empty(&target).map_err(|e| Usage(format!("{}: {e}", target.display())))?;
     // With an empty CARGO_HOME, a crate that only this machine has downloaded can't hide that vendor/ lacks it.
     let home = Scratch::new()?;
-    let output = Command::new("cargo")
-        .arg(format!("+{RUST}"))
-        .args(["build", "--release", "--locked", "--offline", "--target-dir", "target"])
-        .current_dir(project)
-        .env("CARGO_HOME", &home.0)
-        .env("RUSTUP_AUTO_INSTALL", "0")
-        .env_remove("CARGO_BUILD_TARGET")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| {
-            Usage(format!(
-                "cargo: {e}. This Source has a reader in Rust, so it needs rustup with Rust {RUST}"
-            ))
-        })?;
+    let cargo = |arguments: &[&str]| {
+        Command::new("cargo")
+            .arg(format!("+{RUST}"))
+            .args(arguments)
+            .current_dir(project)
+            .env("CARGO_HOME", &home.0)
+            .env("RUSTUP_AUTO_INSTALL", "0")
+            .env_remove("CARGO_BUILD_TARGET")
+            .stdin(Stdio::null())
+            .output()
+    };
+    let missing = |why: &str| {
+        Usage(format!(
+            "cargo +{RUST}: {}. This Source has a reader in Rust, so it needs rustup, and once: rustup toolchain \
+             install {RUST}",
+            why.trim_end()
+        ))
+    };
+    let found = cargo(&["--version"]).map_err(|e| missing(&e.to_string()))?;
+    if !found.status.success() {
+        return Err(missing(&String::from_utf8_lossy(&found.stderr)).into());
+    }
+    let target = Path::new(project).join("target");
+    empty(&target).map_err(|e| Usage(format!("{}: {e}", target.display())))?;
+    let output = cargo(&["build", "--release", "--locked", "--offline", "--target-dir", "target"])
+        .map_err(|e| missing(&e.to_string()))?;
     if output.status.success() {
         return Ok(());
     }
     Err(Stop::Failed(format!(
-        "{}the reader in {project}/ doesn't build offline with cargo +{RUST}. That needs rustup, and once: rustup toolchain \
-         install {RUST}\n",
+        "{}the reader in {project}/ doesn't build offline with Rust {RUST}: cargo's message above says why\n",
         String::from_utf8_lossy(&output.stderr)
     )))
 }

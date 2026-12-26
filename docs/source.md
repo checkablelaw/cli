@@ -51,7 +51,7 @@ A Source that needs its own reader keeps it as a Cargo project in `reader/`, wit
 edition.program = reader/target/release/reader
 ```
 
-`test` and `build` then first run `cargo +1.88 build --release --locked --offline` in `reader/`, with an empty `CARGO_HOME`. This needs [rustup](https://rustup.rs) and `rustup toolchain install 1.88`, once. Every maker and CI build with that version, whatever a `rust-toolchain.toml` says, and the step never downloads it. `check source reader` does only this step.
+`test` and `build` then first run `cargo +1.88 build --release --locked --offline` in `reader/`, with an empty `CARGO_HOME`. This needs [rustup](https://rustup.rs) and `rustup toolchain install 1.88`, once. Every maker and CI build with that version, whatever a `rust-toolchain.toml` says, and the step never downloads it. So the reader, and every crate it depends on, has to build with Rust 1.88: cargo refuses a `Cargo.toml` whose `rust-version` is newer. `check source reader` does only this step.
 
 - The project may depend on a folder of the Source, such as `{ path = ".." }`. Any other crate has to be in the Source, as `cargo vendor` puts it there.
 - The step empties `reader/target/` first, so an old program never runs. When the project is missing or doesn't make the program, the command fails and source-core doesn't start.

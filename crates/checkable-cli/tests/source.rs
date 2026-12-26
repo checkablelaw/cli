@@ -364,6 +364,41 @@ fn a_reader_that_does_not_build_never_falls_back_on_an_old_binary() {
 }
 
 #[test]
+fn only_a_missing_rust_gets_the_advice_to_install_it() {
+    let desk = Desk::new("rust");
+    add_reader(&desk);
+    let manifest = desk.source.join("reader/Cargo.toml");
+    let newer = fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("edition", "rust-version = \"1.99\"\nedition");
+    fs::write(&manifest, newer).unwrap();
+    let said = desk.stops(1, &["reader"]);
+    assert!(
+        said.contains("1.99") && said.contains("cargo's message above"),
+        "{said}"
+    );
+    assert!(!said.contains("toolchain install"), "{said}");
+
+    let bin = desk.root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let cargo = bin.join("cargo");
+    fs::write(&cargo, "#!/bin/sh\necho 'no such command: +1.88' >&2\nexit 101\n").unwrap();
+    fs::set_permissions(&cargo, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_check"))
+        .current_dir(&desk.source)
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .args(["source", "reader"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(2), "{said}");
+    assert!(
+        said.contains("no such command") && said.contains("rustup toolchain install 1.88"),
+        "{said}"
+    );
+}
+
+#[test]
 fn packages_share_one_lock_and_a_reader_may_depend_on_the_source_around_it() {
     let desk = Desk::new("packages");
     fs::remove_file(desk.source.join("facts.json")).unwrap();
