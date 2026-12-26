@@ -6,9 +6,34 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The entry of musl's own COPYRIGHT, which the toolchain doesn't carry, and the hash of that file in musl 1.2.3.
-const MUSL: &str = "musl 1.2.3: COPYRIGHT";
-const MUSL_COPYRIGHT_SHA256: &str = "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af";
+/// The files that neither the toolchain nor a crate carries, and the hash of each text as NOTICE has it: with one line
+/// end at its end.
+const FROM_ELSEWHERE: [(&str, &str); 6] = [
+    (
+        "musl 1.2.3: COPYRIGHT",
+        "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af",
+    ),
+    (
+        "aws-lc-rs 1.19.0: NOTICE",
+        "38959e06d4e48e85ff548e145c944ea8094d227d8ce7fb8cdba0de478de128a5",
+    ),
+    (
+        "aws-lc 5.12.0: NOTICE",
+        "f97c469fa666b51b3dae2e1530504a5ee73bbf47b980aa76746d26c271dd591d",
+    ),
+    (
+        "aws-lc 5.12.0: third_party/jitterentropy/jitterentropy-library/LICENSE",
+        "a72f87ac0a361d8e36adfb58bdaac2f007fcce8daaffdae14f2a244b163e80e9",
+    ),
+    (
+        "aws-lc 5.12.0: third_party/s2n-bignum/s2n-bignum-imported/LICENSE",
+        "41c6380384dc6065456d01405ef0b43e5fe39ba1bccc4ec67801cc66142728e5",
+    ),
+    (
+        "aws-lc 5.12.0: third_party/s2n-bignum/s2n-bignum-imported/NOTICE",
+        "d4290ed64c2edd0fce1d84e3f9dfb2881240fe534def76b8cd29ed6af683e287",
+    ),
+];
 
 fn root() -> PathBuf {
     fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap()
@@ -119,6 +144,31 @@ fn texts_of(name: &str, folder: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Every copyright line in the source files of a crate, without its comment marks.
+fn copyright_lines(folder: &Path, found: &mut BTreeSet<String>) {
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            copyright_lines(&path, found);
+        } else if path
+            .extension()
+            .is_some_and(|end| ["c", "h", "S", "inc", "pl", "rs"].iter().any(|source| end == *source))
+        {
+            let text = fs::read(&path).unwrap();
+            found.extend(
+                String::from_utf8_lossy(&text)
+                    .lines()
+                    .map(|line| line.trim_start_matches(|c: char| !c.is_ascii_alphanumeric()))
+                    .filter(|line| line.starts_with("Copyright "))
+                    .map(|line| {
+                        line.trim_end_matches(|c: char| c.is_ascii_whitespace() || c == '*' || c == '/')
+                            .to_string()
+                    }),
+            );
+        }
+    }
+}
+
 #[test]
 fn the_notice_carries_the_licence_texts_of_everything_in_a_release_binary() {
     let notice = fs::read_to_string(root().join("NOTICE")).unwrap();
@@ -129,6 +179,22 @@ fn the_notice_carries_the_licence_texts_of_everything_in_a_release_binary() {
         cargo(&[&TREE[..], &[target, "-p", "checkable-cli"]].concat())
     });
     let mut wanted: Vec<(String, String)> = crates.iter().flat_map(|name| texts_of(name, &folders[name])).collect();
+
+    // The licence of aws-lc doesn't name every holder whose files it takes in, such as Joshua E. Hill and Cloudflare.
+    for name in crates.iter().filter(|name| name.starts_with("aws-lc-")) {
+        let mut holders = BTreeSet::new();
+        copyright_lines(&folders[name], &mut holders);
+        assert!(!holders.is_empty(), "{name} names no copyright holders");
+        let entry = format!("  {name}: the copyright lines in its source files");
+        wanted.extend(holders.into_iter().map(|line| (entry.clone(), line)));
+    }
+    let aws_lc_sys = crates.iter().find(|name| name.starts_with("aws-lc-sys ")).unwrap();
+    let base = fs::read_to_string(folders[aws_lc_sys].join("aws-lc/include/openssl/base.h")).unwrap();
+    let aws_lc = base
+        .lines()
+        .find_map(|line| line.strip_prefix("#define AWSLC_VERSION_NUMBER_STRING "))
+        .unwrap();
+    let aws_lc = format!("aws-lc {}", aws_lc.trim_matches('"'));
 
     let version = release_rust(&workflow);
     let rust = format!("rust {version}");
@@ -205,18 +271,19 @@ fn the_notice_carries_the_licence_texts_of_everything_in_a_release_binary() {
         wanted.push((format!("  {rust}: {holders}"), line));
     }
 
-    let (_, copyright) = notice
-        .split_once(&format!("\n  {MUSL}\n{}\n\n", "=".repeat(80)))
-        .expect("musl's COPYRIGHT");
-    let copyright = copyright.split(&format!("\n{}\n", "=".repeat(80))).next().unwrap();
-    assert_eq!(Fingerprint::of(copyright.as_bytes()).hex(), MUSL_COPYRIGHT_SHA256);
-
     let lines: BTreeSet<&str> = notice.lines().collect();
-    let missing: BTreeSet<&str> = wanted
+    let mut missing: BTreeSet<&str> = wanted
         .iter()
         .filter(|(entry, text)| !lines.contains(entry.as_str()) || !notice.contains(text.trim_end()))
         .map(|(entry, _)| entry.as_str())
         .collect();
+    let line = "=".repeat(80);
+    missing.extend(FROM_ELSEWHERE.iter().filter_map(|(entry, hash)| {
+        let text = notice
+            .split_once(&format!("\n  {entry}\n{line}\n\n"))
+            .and_then(|(_, rest)| rest.split(&format!("\n{line}\n")).next());
+        (text.map(|text| Fingerprint::of(text.as_bytes()).hex()).as_deref() != Some(*hash)).then_some(*entry)
+    }));
     assert!(
         missing.is_empty(),
         "NOTICE lacks these texts; run .github/notice.sh:\n{}",
@@ -230,7 +297,8 @@ fn the_notice_carries_the_licence_texts_of_everything_in_a_release_binary() {
             let version = name.split_once(' ').map(|(_, version)| version);
             version.is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()) && !v.contains(' '))
         })
-        .filter(|name| !crates.contains(*name) && !std.contains(*name) && *name != rust && !MUSL.starts_with(*name))
+        .filter(|name| !crates.contains(*name) && !std.contains(*name))
+        .filter(|name| ![rust.as_str(), "musl 1.2.3", aws_lc.as_str()].contains(name))
         .collect();
     assert!(
         extra.is_empty(),

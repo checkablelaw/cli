@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Rewrites the last part of NOTICE: the licence texts of all code by others in a release binary, copied from its own
 # files. These are the crates at the versions in Cargo.lock, the standard library of the Rust that release.yml pins,
-# with its crates, and musl. Needs jq, rustup and the network. crates/checkable-cli/tests/notice.rs tests the result.
+# with its crates, musl, and what the crates of aws-lc leave out. Needs jq, rustup and the network.
+# crates/checkable-cli/tests/notice.rs tests the result.
 set -euo pipefail
 shopt -s inherit_errexit
 export LC_ALL=C
@@ -11,6 +12,14 @@ cd "$(dirname "$0")/.."
 # musl-1.2.3.tar.gz, from which Rust builds it.
 musl=1.2.3
 musl_sha256=7d5b0b6062521e4627e099e4c9dc8248d32a30285e959b7eecaa780cf8cfd4a4
+
+aws_lc_rs=1.19.0
+aws_lc=5.12.0
+aws_files="aws-lc-rs $aws_lc_rs 38959e06d4e48e85ff548e145c944ea8094d227d8ce7fb8cdba0de478de128a5 NOTICE
+aws-lc $aws_lc f97c469fa666b51b3dae2e1530504a5ee73bbf47b980aa76746d26c271dd591d NOTICE
+aws-lc $aws_lc 088d208b9d22530691f1e9406a85dd7f6f5a42e3cf23d3d6df6582408e3840f7 third_party/jitterentropy/jitterentropy-library/LICENSE
+aws-lc $aws_lc 41c6380384dc6065456d01405ef0b43e5fe39ba1bccc4ec67801cc66142728e5 third_party/s2n-bignum/s2n-bignum-imported/LICENSE
+aws-lc $aws_lc d4290ed64c2edd0fce1d84e3f9dfb2881240fe534def76b8cd29ed6af683e287 third_party/s2n-bignum/s2n-bignum-imported/NOTICE"
 
 heading='Licences of the code by others in the check binary'
 work=$(mktemp -d)
@@ -68,6 +77,30 @@ rust=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' .github/workflows/release.yml | s
 
 add_crates cargo -p checkable-cli
 
+# aws-lc-rs and aws-lc-sys come without the NOTICE files of their repositories and without two licences that the LICENSE
+# of aws-lc refers to. That LICENSE doesn't name every holder either, so the copyright lines come from the source files.
+# Its C++ files are left out: they are a TLS library that aws-lc-sys doesn't build for check.
+for name in aws-lc-rs aws-lc-sys; do
+  folder=$(awk -F '\t' -v name="$name " 'index($1, name) == 1 { print $2 }' "$work/locked")
+  version=${folder##*"$name"-}
+  file="the copyright lines in its source files"
+  mkdir -p "$work/$name"
+  grep -rhaE '^[^[:alnum:]]*Copyright ' "$folder" --include=*.{c,h,S,inc,pl,rs} |
+    sed -E 's/^[^[:alnum:]]*//; s/[[:space:]*\/]*$//' | sort -u > "$work/$name/$file"
+  add "$name $version" "$work/$name" "$file"
+  [ "$name" = aws-lc-rs ] || continue
+  [ "$version" = "$aws_lc_rs" ] || fail "Cargo.lock has aws-lc-rs $version: change its version and hash in $0"
+done
+grep -qxF "#define AWSLC_VERSION_NUMBER_STRING \"$aws_lc\"" "$folder/aws-lc/include/openssl/base.h" ||
+  fail "aws-lc-sys has another aws-lc than $aws_lc: change its version and hashes in $0"
+while read -r name version hash file; do
+  mkdir -p "$work/$name-$version/$(dirname "$file")"
+  curl -fsSL -o "$work/$name-$version/$file" "https://raw.githubusercontent.com/aws/$name/v$version/$file"
+  [ "$(sha256sum < "$work/$name-$version/$file" | cut -d ' ' -f 1)" = "$hash" ] ||
+    fail "$file of $name $version has another hash"
+  add "$name $version" "$work/$name-$version" "$file"
+done <<< "$aws_files"
+
 rustup toolchain install "$rust" --profile minimal --component rust-src >&2
 musl_targets=$(grep musl <<< "$targets")
 for target in $musl_targets; do rustup target add --toolchain "$rust" "$target" >&2; done
@@ -112,7 +145,10 @@ line=$(printf '=%.0s' {1..80})
   echo "The check binaries of a release contain the code below, by other authors: crates,"
   echo "the standard library of Rust $rust with its own crates, and, on Linux, musl"
   echo "$musl. Each text is copied from the files named above it. Where code comes under a"
-  echo "choice of licences, all of its texts are here. The COPYRIGHT of musl is the one in"
+  echo "choice of licences, all of its texts are here, with one exception: aws-lc passes on"
+  echo "the Jitter Entropy library under its BSD licence and not under the GPL 2, so the"
+  echo "text of the GPL isn't here. The files of aws-lc $aws_lc and the NOTICE of aws-lc-rs"
+  echo "come from their repositories on GitHub. The COPYRIGHT of musl is the one in"
   echo "musl-$musl.tar.gz, which has the SHA-256"
   echo "$musl_sha256."
   while read -r text; do

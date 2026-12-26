@@ -51,7 +51,7 @@ This leaves out the `fetch` feature, so the binary has no `--fetch` and no code 
 
 - One binary per target, named `check-<version>-<target>`.
 - `SHA256SUMS`, one fingerprint per binary. See [fingerprints](fingerprints.md).
-- `NOTICE`, since every binary carries the schemas of VLRS and VCRS and VCRS's annexes, which are CC BY 4.0. It also holds the licence texts of the other code in a release binary: the crates, Rust's standard library and musl. After a change to `Cargo.lock` or to the Rust in `.github/workflows/release.yml`, run `.github/notice.sh`, which copies them again and needs `jq`, `rustup` and the network. `cargo test` fails when a text is missing.
+- `NOTICE`, since every binary carries the schemas of VLRS and VCRS and VCRS's annexes, which are CC BY 4.0. It also holds the licence texts of the other code in a release binary: the crates, with the notices that aws-lc keeps outside its crates, Rust's standard library and musl. After a change to `Cargo.lock` or to the Rust in `.github/workflows/release.yml`, run `.github/notice.sh`, which copies them again and needs `jq`, `rustup` and the network. `cargo test` fails when a text is missing.
 
 The release workflow builds with one exact Rust, 1.88.0, because another version gives other bytes. It runs `.github/build.sh <target>`, which also replaces the paths of your machine, so that another folder gives the same bytes. `.github/build-test.sh` tests that on Linux. The C compiler still counts: GCC 13 and GCC 14 give different bytes.
 
