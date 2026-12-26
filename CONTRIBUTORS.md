@@ -21,9 +21,9 @@ These are other people's published work. Checkable CLI implements or uses them; 
 | Martin Algesten and Jacob Hoffman-Andrews | `ureq`: HTTPS for `--fetch`, over rustls | MIT OR Apache-2.0 | <https://crates.io/crates/ureq> |
 | The toml-rs contributors | `toml`, with `serde_spanned`, `toml_datetime` and `toml_parser`: reading `Source.lock`. `Cargo.lock` also names `toml_writer`, which `check` isn't built with | MIT OR Apache-2.0 | <https://github.com/toml-rs/toml> |
 | The winnow contributors | `winnow`: the parser under `toml` | MIT | <https://github.com/winnow-rs/winnow> |
-| Erick Tryzelaar and David Tolnay | `serde`, with `serde_core` and `serde_derive`: the fields of `Source.lock` | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
+| Erick Tryzelaar and David Tolnay | `serde`, with `serde_core` and `serde_derive`: refusing a `Source.lock` with a missing or unknown field | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
 | David Tolnay and Alex Crichton | `proc-macro2`, only while building, for `serde_derive` | MIT OR Apache-2.0 | <https://github.com/dtolnay/proc-macro2> |
-| David Tolnay | `quote` and `syn`, only while building, for `serde_derive` | MIT OR Apache-2.0 | <https://github.com/dtolnay/syn> |
+| David Tolnay | `quote` and `syn`, only while building, for `serde_derive` | MIT OR Apache-2.0 | <https://github.com/dtolnay/quote> and <https://github.com/dtolnay/syn> |
 | David Tolnay, with data of Unicode, Inc. | `unicode-ident`, only while building, for `proc-macro2` and `syn` | (MIT OR Apache-2.0) AND Unicode-3.0 | <https://github.com/dtolnay/unicode-ident> |
-| The indexmap contributors | `indexmap` and `equivalent`: named in `Cargo.lock` through `toml`; `check` isn't built with them | Apache-2.0 OR MIT | <https://github.com/indexmap-rs/indexmap> |
-| Amanieu d'Antras | `hashbrown`: named in `Cargo.lock` through `indexmap`; `check` isn't built with it | MIT OR Apache-2.0 | <https://github.com/rust-lang/hashbrown> |
+| The indexmap contributors | `indexmap` and `equivalent`: named in `Cargo.lock` through `toml`; `check` isn't built with them | Apache-2.0 OR MIT | <https://github.com/indexmap-rs/indexmap> and <https://github.com/indexmap-rs/equivalent> |
+| Amanieu d'Antras | `hashbrown`: named in `Cargo.lock` through `indexmap`; `check` isn't built with this copy, though Rust's standard library has its own | MIT OR Apache-2.0 | <https://github.com/rust-lang/hashbrown> |
