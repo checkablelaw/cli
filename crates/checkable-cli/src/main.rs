@@ -5,6 +5,7 @@ mod mcp;
 mod output;
 mod register;
 mod seal;
+mod source;
 
 use output::{Outcome, Usage};
 use std::ffi::OsString;
@@ -34,6 +35,13 @@ Usage:
   check finding submit <file> [--confirm=<sha256:...>]
                                     show the submission; send it only with the fingerprint it shows
   check finding receipt <receipt>   read one of your own receipts
+  check source install [--from <release>]
+                                    install the source-core that source.lock names, from a release's folder
+  check source test                 check a Source's files and the answers in its cases.json
+  check source build [<folder>]     build the Source's package in an empty folder (default: package)
+  check source reader               build only the Source's own Rust reader, offline; test and build do this first
+  check source update --from <release>
+                                    show what another source-core changes, and pin it in source.lock
   check mcp                         serve validate_finding, submit_finding and get_finding_receipt over MCP on stdin
 
 What 'check law' takes:
@@ -44,14 +52,19 @@ Options:
   --json             print one JSON object for machines
   --fetch            fetch the publisher's bytes that the cache lacks, at most 2 requests a second
   --cache <dir>      the publisher's bytes on disk (default: a standard's checker/cache, else
-                     $XDG_CACHE_HOME/checkable or ~/.cache/checkable)
+                     $XDG_CACHE_HOME/checkable or ~/.cache/checkable); check source keeps its cores in
+                     source-core/ there
+  --from <release>   a source-core release on disk: a folder with its source.lock and its binaries
   --standard <dir>   take the schemas from a standard's folder instead of the ones built in
+  --package <dir>    the package that check source tests or builds, when a Source holds more than one under one
+                     source.lock
   --supports         print which version of each standard this tool implements
   --version          print the tool's version
   --help             print this
 
-check reads only the files it is given. It reaches the network only with --fetch, and to submit a finding or read a
-receipt. Those two need CHECK_TOKEN and CHECK_API_URL in the environment; there is no default address.
+check reads only the files it is given, and check source the folder you run it in. It reaches the network only with
+--fetch, and to submit a finding or read a receipt. Those two need CHECK_TOKEN and CHECK_API_URL in the environment; there is no
+default address.
 Exit code 0 when everything checked passed, 1 when a check failed, 2 when check could not run.
 Checkable Law, the standards check implements: https://checkablelaw.org
 ";
@@ -62,6 +75,8 @@ pub struct Args {
     pub fetch: bool,
     pub cache: Option<PathBuf>,
     pub standard: Option<PathBuf>,
+    pub from: Option<PathBuf>,
+    pub package: Option<PathBuf>,
     pub words: Vec<String>,
 }
 
@@ -85,6 +100,8 @@ fn parse(raw: impl Iterator<Item = OsString>) -> Result<Args, Usage> {
             "--fetch" => args.fetch = true,
             "--cache" => args.cache = Some(path("--cache")?),
             "--standard" => args.standard = Some(path("--standard")?),
+            "--from" => args.from = Some(path("--from")?),
+            "--package" => args.package = Some(path("--package")?),
             flag if register::takes(flag) || finding::takes(flag) => args.words.push(word),
             flag if flag.starts_with("--") && !matches!(flag, "--help" | "--version" | "--supports") => {
                 return Err(Usage(format!("unknown option {flag}")));
@@ -128,6 +145,11 @@ fn run(args: &Args) -> Result<Outcome, Usage> {
     {
         return Err(Usage(format!("unknown option {option}")));
     }
+    for (option, given) in [("--from", &args.from), ("--package", &args.package)] {
+        if given.is_some() && words.first() != Some(&"source") {
+            return Err(Usage(format!("unknown option {option}")));
+        }
+    }
     match words.as_slice() {
         [] | ["help", ..] => Ok(Outcome::text(HELP)),
         ["seal", rest @ ..] => seal::run(rest),
@@ -135,11 +157,12 @@ fn run(args: &Args) -> Result<Outcome, Usage> {
         ["law", ..] => Err(Usage("check law takes one path".into())),
         ["register", rest @ ..] => register::run(rest, args),
         ["finding", rest @ ..] => finding::run(rest, args),
+        ["source", rest @ ..] => source::run(rest, args),
         ["mcp"] => mcp::serve(&finding::tools(), std::io::stdin().lock(), std::io::stdout().lock())
             .map(|()| Outcome::text(""))
             .map_err(|e| Usage(format!("mcp: {e}"))),
         [other, ..] => Err(Usage(format!(
-            "unknown subject '{other}': check law, check seal, check register, check finding or check mcp"
+            "unknown subject '{other}': check law, check seal, check register, check finding, check source or check mcp"
         ))),
     }
 }

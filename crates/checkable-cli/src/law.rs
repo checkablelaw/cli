@@ -1,5 +1,5 @@
 use crate::Args;
-use crate::cache::Cache;
+use crate::cache::{self, Cache};
 use crate::output::{Outcome, Usage};
 use checkable_seal::{Refused, Value, Why, parse};
 use checkable_vlrs::{
@@ -23,7 +23,7 @@ pub fn run(path: &str, args: &Args) -> Result<Outcome, Usage> {
     }
     let bytes = std::fs::read(path).map_err(|e| Usage(format!("{}: {e}", path.display())))?;
     let versions = Versions::new(args)?;
-    let mut cache = Cache::new(args.cache.clone().unwrap_or_else(default_cache), args.fetch);
+    let mut cache = Cache::new(args.cache.clone().unwrap_or_else(cache::default_dir), args.fetch);
     let mut report = Report::default();
     let name = path.display().to_string();
 
@@ -465,12 +465,4 @@ fn read_row(bytes: &[u8]) -> Result<Value, Refused> {
             pointer: None,
         })
     }
-}
-
-fn default_cache() -> PathBuf {
-    std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
-        .unwrap_or_else(std::env::temp_dir)
-        .join("checkable")
 }

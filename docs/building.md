@@ -67,6 +67,8 @@ checkablelaw/
   vlrs/
 ```
 
+The tests of `check source` build a small reader with Rust 1.88, so run `rustup toolchain install 1.88 --profile minimal` once.
+
 From VLRS they read `core.md`, `schema/`, `releases/0.1.0-beta.1/`, `vectors/nl/` and `vectors/rows/`, the runs `runs/ca/`, `runs/ca-on/` and `runs/nl/`, `examples/level-1/` to `level-3/`, and `checker/` with the publisher's bytes in `checker/cache/`. To compare `check law` with `checker/run`, set `VLRS_VENV` to a Python environment that has jsonschema:
 
 ```

@@ -39,9 +39,11 @@ check seal <statement> [<file>...]   a statement and the files it names, against
 
 [Your first check](https://checkablelaw.org/docs/first-check) checks a real citation of Dutch law. The other guides cover [law](https://checkablelaw.org/docs/checking-a-citation), [registers](https://checkablelaw.org/docs/checking-a-register), [seals](https://checkablelaw.org/docs/checking-a-seal) and [output and exit codes](https://checkablelaw.org/docs/output).
 
-`check` reads only the files you give it and works offline. It reaches the network only with `--fetch`, to download a publisher's file its cache lacks, and with `check finding submit` and `check finding receipt` or their MCP tools, to an address you set yourself. `--fetch` sends one request at a time, at most 2 a second, with the User-Agent `check/<version> (+https://checkablelaw.org)`, or the value of `CHECK_USER_AGENT`.
+`check` reads only the files you give it, or for `check source` the folder you run it in, and works offline. It reaches the network only with `--fetch`, to download a publisher's file its cache lacks, and with `check finding submit` and `check finding receipt` or their MCP tools, to an address you set yourself. `--fetch` sends one request at a time, at most 2 a second, with the User-Agent `check/<version> (+https://checkablelaw.org)`, or the value of `CHECK_USER_AGENT`.
 
-The `check finding` commands and `check mcp` are on `main` and in no release. They take made-up cases only, and no public intake is open.
+`check source` installs the source-core that a Source pins, tests the Source and builds its package. It also runs the Source's own reader, if it has one. [A Source and its source-core](docs/source.md) describes it.
+
+The `check finding` commands, `check source` and `check mcp` are on `main` and in no release. The `check finding` commands take made-up cases only, and no public intake is open.
 
 ## What a pass leaves open
 

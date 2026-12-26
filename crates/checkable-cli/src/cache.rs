@@ -2,6 +2,14 @@ use checkable_seal::Fingerprint;
 use checkable_vlrs::Publisher;
 use std::path::{Path, PathBuf};
 
+pub fn default_dir() -> PathBuf {
+    std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+        .unwrap_or_else(std::env::temp_dir)
+        .join("checkable")
+}
+
 /// The User-Agent `--fetch` sends: `CHECK_USER_AGENT` whenever it is set, even to nothing.
 #[cfg(any(feature = "fetch", test))]
 fn user_agent(set: Option<String>) -> String {
