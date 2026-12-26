@@ -12,7 +12,10 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const HELP: &str = "check 0.1.0: checks law, registers and seals against their open standards
+const HELP: &str = concat!(
+    "check ",
+    env!("CARGO_PKG_VERSION"),
+    ": checks law, registers and seals against their open standards
 
 Usage:
   check law <path>                  check a file or folder against VLRS; check names what it took it for
@@ -67,7 +70,8 @@ check reads only the files it is given, and check source the folder you run it i
 default address.
 Exit code 0 when everything checked passed, 1 when a check failed, 2 when check could not run.
 Checkable Law, the standards check implements: https://checkablelaw.org
-";
+"
+);
 
 #[derive(Debug, Default)]
 pub struct Args {

@@ -798,7 +798,10 @@ fn a_file_naming_another_version_passes_its_schema_and_fails_the_version_line() 
 #[test]
 fn supports_names_each_standard_by_its_own_version() {
     let out = stdout(&check(&["--supports"]));
-    assert!(out.starts_with("check 0.1.0\n"));
+    let named = format!("check {}", env!("CARGO_PKG_VERSION"));
+    assert!(out.starts_with(&format!("{named}\n")), "{out}");
+    assert_eq!(stdout(&check(&["--version"])), format!("{named}\n"));
+    assert!(stdout(&check(&["--help"])).starts_with(&format!("{named}: ")));
     assert!(out.contains("Seal 1.0"));
     assert!(
         out.contains("law       VLRS 0.1.0-beta.1, released, and VLRS 0.1.0-beta.2, the current draft\n"),

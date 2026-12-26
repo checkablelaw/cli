@@ -1,6 +1,6 @@
 # How Checkable CLI compares with the other checkers
 
-This page describes `main`. Release 0.1.0 can't check the VLRS 0.1.0-beta.2 draft. If a checker passes what should fail, report it privately in that checker's repository, as [the security policy](https://github.com/checkablelaw/.github/blob/main/SECURITY.md) says.
+This page describes release 0.2.0. Release 0.1.0 can't check the VLRS 0.1.0-beta.2 draft. If a checker passes what should fail, report it privately in that checker's repository, as [the security policy](https://github.com/checkablelaw/.github/blob/main/SECURITY.md) says.
 
 Two checkers check VLRS, and two check VCRS, and either one is enough. Neither needs the other, and neither needs Steddle. They were written apart. If they disagree, open an issue: a disagreement is a bug in one of them or a gap in the text.
 
@@ -29,4 +29,4 @@ The tests need SEAL, VLRS and VCRS beside this repository; [building](building.m
 
 ## Which version a folder is checked against
 
-On `main`, and in no release yet, `check law` also implements VLRS 0.1.0-beta.2, the current draft, which is published for comment and not released. `check --supports` names VLRS 0.1.0-beta.1 as released and 0.1.0-beta.2 as the current draft. As VLRS core 9 sets out, a check runs against the version a folder names: its `formalisation.json`'s, else the first a row names. A folder that names 0.1.0-beta.1 is checked against that version's schemas, without the rules of core 10.5, and passes as it did. A folder that names 0.1.0-beta.2, or no version that is released or the current draft, is checked against the draft, with every row against the rules of 10.5. A single file is checked against the version it names in the same way.
+Since 0.2.0, `check law` also implements VLRS 0.1.0-beta.2, the current draft, which is published for comment and not released. `check --supports` names VLRS 0.1.0-beta.1 as released and 0.1.0-beta.2 as the current draft. As VLRS core 9 sets out, a check runs against the version a folder names: its `formalisation.json`'s, else the first a row names. A folder that names 0.1.0-beta.1 is checked against that version's schemas, without the rules of core 10.5, and passes as it did. A folder that names 0.1.0-beta.2, or no version that is released or the current draft, is checked against the draft, with every row against the rules of 10.5. A single file is checked against the version it names in the same way.

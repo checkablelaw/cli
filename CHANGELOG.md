@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] - Unreleased
 
 **Added**
 - `check law` implements VLRS 0.1.0-beta.2, the current draft, published for comment and not released, beside the released 0.1.0-beta.1. It checks a folder against the version the folder names, with that version's schemas (core 9), so a folder made under 0.1.0-beta.1, such as the Dutch run, passes as it did.

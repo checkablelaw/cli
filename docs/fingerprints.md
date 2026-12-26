@@ -7,10 +7,10 @@ Check that a `check` binary is the one a release published before you run it.
 Each release publishes `SHA256SUMS` beside its binaries, with one line per binary. A fingerprint is spelled as in SEAL: `sha256:` and 64 lowercase hex digits.
 
 ```
-sha256:<64 lowercase hex>  check-0.1.0-aarch64-apple-darwin
-sha256:<64 lowercase hex>  check-0.1.0-x86_64-apple-darwin
-sha256:<64 lowercase hex>  check-0.1.0-x86_64-unknown-linux-musl
-sha256:<64 lowercase hex>  check-0.1.0-aarch64-unknown-linux-musl
+sha256:<64 lowercase hex>  check-0.2.0-aarch64-apple-darwin
+sha256:<64 lowercase hex>  check-0.2.0-x86_64-apple-darwin
+sha256:<64 lowercase hex>  check-0.2.0-x86_64-unknown-linux-musl
+sha256:<64 lowercase hex>  check-0.2.0-aarch64-unknown-linux-musl
 ```
 
 The `sha256:` prefix means `sha256sum -c` can't read the file as it stands. Compare one line at a time instead.
@@ -21,7 +21,7 @@ The `sha256:` prefix means `sha256sum -c` can't read the file as it stands. Comp
 2. Take the fingerprint your copy should have, and the one it has. On Linux:
 
    ```
-   bin=check-0.1.0-x86_64-unknown-linux-musl
+   bin=check-0.2.0-x86_64-unknown-linux-musl
    want=$(grep "  $bin\$" SHA256SUMS | cut -d' ' -f1)
    got="sha256:$(sha256sum "$bin" | cut -d' ' -f1)"
    [ "$got" = "$want" ] && echo "fingerprint matches" || echo "fingerprint differs"
