@@ -350,6 +350,16 @@ fn a_lock_from_anyone_is_checked_without_a_source_or_a_core() {
 }
 
 #[test]
+fn a_lock_from_anyone_cannot_write_its_own_lines_to_the_log() {
+    let output = lock_on_stdin(b"format = 1\n\"a\\n::error::made up\\u001b[31m\" = 2\n");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert!(said.contains("line 2") && said.contains("unknown field"), "{said:?}");
+    assert_eq!(said.lines().count(), 1, "{said:?}");
+    assert!(!said.trim_end().contains(char::is_control), "{said:?}");
+}
+
+#[test]
 fn a_lock_that_check_cannot_follow_exactly_is_refused() {
     let desk = Desk::new("locks");
     let path = desk.source.join("Source.lock");

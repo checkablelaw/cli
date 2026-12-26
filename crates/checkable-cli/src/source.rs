@@ -23,11 +23,20 @@ const PACKAGE: &str = "package";
 const RUST: &str = "1.88";
 
 /// What `Source.lock` pins: one release of source-core, with the SHA-256 of its binary for each platform.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Lock {
     version: String,
     commit: String,
     sha256: BTreeMap<String, String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LockFile {
+    format: u32,
+    #[serde(rename = "source-core")]
+    source_core: Lock,
 }
 
 /// One package of a Source, as the pinned core reads it from `Source.toml`.
@@ -561,31 +570,39 @@ impl Lock {
         Self::parse(&read_lock(path)?, path)
     }
 
-    /// Reads the one layout that [`Lock::toml`] writes, and nothing else that TOML allows.
+    /// Reads the one layout that [`Lock::toml`] writes, and no other that TOML allows, so that no two tools can read a lock differently.
     fn parse(bytes: &[u8], path: &Path) -> Result<Self, Usage> {
         let wrong = |problem: &str| Usage(format!("{}: {problem}", path.display()));
-        let layout = || {
-            wrong(
-                "this isn't laid out as the lock of a source-core release, format 1. Copy that one unchanged: check \
-                 reads no other spelling",
-            )
-        };
         if bytes.len() > LOCK_BYTES {
             return Err(wrong("a lock is at most 64 KiB"));
         }
         let text = std::str::from_utf8(bytes).map_err(|_| wrong("a lock is UTF-8"))?;
-        let (version, rest) = text
-            .strip_prefix("format = 1\n\n[source-core]\nversion = \"")
-            .and_then(|rest| rest.split_once("\"\ncommit = \""))
-            .ok_or_else(layout)?;
-        let (commit, rest) = rest.split_once("\"\n\n[source-core.sha256]\n").ok_or_else(layout)?;
-        let mut sha256 = BTreeMap::new();
-        for line in rest.lines() {
-            let (platform, digest) = line
-                .strip_suffix('"')
-                .and_then(|line| line.split_once(" = \""))
-                .ok_or_else(layout)?;
-            if !PLATFORMS.contains(&platform) {
+        let file: LockFile = toml::from_str(text).map_err(|e| {
+            let line = 1 + text[..e.span().map_or(0, |span| span.start)].matches('\n').count();
+            // The message quotes a lock that may come from anyone, so none of it may start a line of its own.
+            let message = e.message().replace(char::is_control, " ");
+            wrong(&format!("line {line}: {message}"))
+        })?;
+        if file.format != 1 {
+            return Err(wrong("this check reads format 1 only"));
+        }
+        let lock = file.source_core;
+        if !lock.version.starts_with(|c: char| c.is_ascii_digit())
+            || !lock
+                .version
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
+        {
+            return Err(wrong("version isn't a version, such as 0.1.0"));
+        }
+        if !is_hex(&lock.commit, 40) {
+            return Err(wrong("commit isn't a full commit of 40 lowercase hex digits"));
+        }
+        if lock.sha256.is_empty() {
+            return Err(wrong("sha256 names no platform"));
+        }
+        for (platform, digest) in &lock.sha256 {
+            if !PLATFORMS.contains(&platform.as_str()) {
                 return Err(wrong(&format!(
                     "{platform:?} isn't a platform of source-core: {}",
                     PLATFORMS.join(", ")
@@ -596,28 +613,13 @@ impl Lock {
                     "the sha256 of {platform} isn't 64 lowercase hex digits"
                 )));
             }
-            sha256.insert(platform.to_string(), digest.to_string());
         }
-        if !version.starts_with(|c: char| c.is_ascii_digit())
-            || !version
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
-        {
-            return Err(wrong("version isn't a version, such as 0.1.0"));
+        if lock.toml() != text {
+            return Err(wrong(
+                "a lock has one spelling, and this isn't it: copy the one of the source-core release unchanged",
+            ));
         }
-        if !is_hex(commit, 40) {
-            return Err(wrong("commit isn't a full commit of 40 lowercase hex digits"));
-        }
-        if sha256.is_empty() {
-            return Err(wrong("sha256 names no platform"));
-        }
-        let lock = Lock {
-            version: version.to_string(),
-            commit: commit.to_string(),
-            sha256,
-        };
-        // Whatever the steps above let through, such as a platform twice or in another order, ends here.
-        if lock.toml() == text { Ok(lock) } else { Err(layout()) }
+        Ok(lock)
     }
 
     fn toml(&self) -> String {
