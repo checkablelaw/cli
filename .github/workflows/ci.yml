@@ -53,6 +53,10 @@ jobs:
           components: rustfmt, clippy
       - name: The Rust that check source builds a reader with
         run: rustup toolchain install 1.88 --profile minimal
+      - name: The Rust of a release, whose licence texts NOTICE holds
+        run: &release-rust |
+          version=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' .github/workflows/release.yml | sort -u)
+          rustup toolchain install "$version" --profile minimal --component rust-src
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --all-targets -- -D warnings
@@ -72,6 +76,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.88"
+      - name: The Rust of a release, whose licence texts NOTICE holds
+        run: *release-rust
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked --all-targets
       - run: cargo test --locked --doc

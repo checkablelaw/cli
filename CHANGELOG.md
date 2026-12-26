@@ -11,7 +11,7 @@
 - `check mcp` serves the same three over MCP on stdin and stdout, as `validate_finding`, `submit_finding` and `get_finding_receipt`.
 - `check source install`, `test`, `build` and `update`, for the one source-core that a Source pins in `Source.lock`. `install` and `update` take a release's folder with `--from`, because source-core has no public release yet. `test` and `build` work offline, take every package in `Source.toml`, or one with `--package`, and first build a Source's own Rust reader, which `check source reader` does alone.
 - `check source lock -` checks a lock from anyone and prints it as JSON, without installing or running a core. `check source manifest` prints how the installed core reads `Source.toml`.
-- `NOTICE`, which each release ships beside its binaries, holds the licence texts of the crates in them.
+- `NOTICE`, which each release ships beside its binaries, holds the licence texts of the code by others in them: the crates, Rust's standard library and musl.
 - The schema validator implements `maxProperties`, which the draft's vector schema uses.
 - `cargo test` compares `check law` with the standard's `checker/run` byte for byte, with exit codes, on every folder `checker/run` reads, on each vector of `vectors/rows/` as a run's rows, and on references seeded to break each rule of 10.5. CI pins VLRS at the commit the comparison was made against.
 

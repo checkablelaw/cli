@@ -19,7 +19,9 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.88.0"
       - name: Check the tag matches the version in Cargo.toml
         id: version
         run: |
@@ -44,8 +46,10 @@ jobs:
       NAME: check-${{ needs.version.outputs.version }}-${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # NOTICE holds the licence texts of this very version: after a change here, run .github/notice.sh.
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.88.0"
           targets: ${{ matrix.target }}
       # aws-lc-sys, under --fetch's TLS, compiles C, so musl needs a C compiler for it.
       - name: Install musl's C compiler

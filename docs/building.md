@@ -51,7 +51,9 @@ This leaves out the `fetch` feature, so the binary has no `--fetch` and no code 
 
 - One binary per target, named `check-<version>-<target>`.
 - `SHA256SUMS`, one fingerprint per binary. See [fingerprints](fingerprints.md).
-- `NOTICE`, since every binary carries the schemas of VLRS and VCRS and VCRS's annexes, which are CC BY 4.0. It also holds the licence texts of every crate in a release binary. After a change to `Cargo.lock`, run `.github/notice.sh`, which copies them again and needs `jq`; `cargo test` fails when a text is missing.
+- `NOTICE`, since every binary carries the schemas of VLRS and VCRS and VCRS's annexes, which are CC BY 4.0. It also holds the licence texts of the other code in a release binary: the crates, Rust's standard library and musl. After a change to `Cargo.lock` or to the Rust in `.github/workflows/release.yml`, run `.github/notice.sh`, which copies them again and needs `jq`, `rustup` and the network. `cargo test` fails when a text is missing.
+
+The release workflow builds with one exact Rust, 1.88.0, because another version gives other bytes.
 
 A version with a SemVer pre-release part, such as `0.2.0-beta.1`, becomes a pre-release on GitHub, so it is never the latest release. After 0.1.0, the release workflow never changes a release that exists. Don't run the workflow for 0.1.0 again: GitHub then uses the workflow of that tag, which replaces the published files. When a run stops halfway and leaves a draft, delete the draft on GitHub and run the workflow again.
 
@@ -67,7 +69,7 @@ checkablelaw/
   vlrs/
 ```
 
-The tests of `check source` build a small reader with Rust 1.88, so run `rustup toolchain install 1.88 --profile minimal` once.
+The tests of `check source` build a small reader with Rust 1.88, so run `rustup toolchain install 1.88 --profile minimal` once. The test of `NOTICE` reads the licence texts of the Rust that releases are built with, so also run `rustup toolchain install 1.88.0 --profile minimal --component rust-src`.
 
 From VLRS they read `core.md`, `schema/`, `releases/0.1.0-beta.1/`, `vectors/nl/` and `vectors/rows/`, the runs `runs/ca/`, `runs/ca-on/` and `runs/nl/`, `examples/level-1/` to `level-3/`, and `checker/` with the publisher's bytes in `checker/cache/`. To compare `check law` with `checker/run`, set `VLRS_VENV` to a Python environment that has jsonschema:
 
