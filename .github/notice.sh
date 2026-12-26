@@ -23,7 +23,9 @@ aws-lc $aws_lc 088d208b9d22530691f1e9406a85dd7f6f5a42e3cf23d3d6df6582408e3840f7 
 aws-lc $aws_lc 41c6380384dc6065456d01405ef0b43e5fe39ba1bccc4ec67801cc66142728e5 aws/aws-lc/v$aws_lc third_party/s2n-bignum/s2n-bignum-imported/LICENSE
 aws-lc $aws_lc d4290ed64c2edd0fce1d84e3f9dfb2881240fe534def76b8cd29ed6af683e287 aws/aws-lc/v$aws_lc third_party/s2n-bignum/s2n-bignum-imported/NOTICE
 winnow 1.0.5 472ecdadaee65c564f323a4fcb3f1ef21a23bd51dddb6d8d336f32122a680cd1 winnow-rs/winnow/21b3ab2535a675768a170a851efda83253b9eb21 COPYRIGHT
-compiler_builtins 0.1.158 3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7 rust-lang/compiler-builtins/a4c748f72a1dce652cc3e41c3a8425731bd1519a libm/LICENSE.txt"
+compiler_builtins 0.1.158 3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7 rust-lang/compiler-builtins/a4c748f72a1dce652cc3e41c3a8425731bd1519a libm/LICENSE.txt
+miniz_oxide 0.9.1 6f20fa7672b00e2e975c291df737cf227addf3ad32e36fef3fe0f416e4664d3d Frommi/miniz_oxide/4e582392df3a739d2b0dfd2c537dc33e8942be38 miniz/LICENSE
+miniz_oxide 0.8.8 6f20fa7672b00e2e975c291df737cf227addf3ad32e36fef3fe0f416e4664d3d Frommi/miniz_oxide/f177ab233c9e38cec03f7b35b9e642246c893312 miniz/LICENSE"
 
 heading='Licences of the code by others in the check binary'
 work=$(mktemp -d)
@@ -170,8 +172,9 @@ line=$(printf '=%.0s' {1..80})
   echo "choice of licences, all of its texts are here, with one exception: aws-lc passes on"
   echo "the Jitter Entropy library under its BSD licence and not under the GPL 2, so the"
   echo "text of the GPL isn't here. The files of aws-lc $aws_lc, the NOTICE of aws-lc-rs, the"
-  echo "COPYRIGHT of winnow and the licence of libm in compiler_builtins come from their"
-  echo "repositories on GitHub. The COPYRIGHT of musl is the one in"
+  echo "COPYRIGHT of winnow, the licence of libm in compiler_builtins and the one of miniz,"
+  echo "from which miniz_oxide was ported, come from their repositories on GitHub. The"
+  echo "COPYRIGHT of musl is the one in"
   echo "musl-$musl.tar.gz, which has the SHA-256"
   echo "$musl_sha256."
   while read -r text; do

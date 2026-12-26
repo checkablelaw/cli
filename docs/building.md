@@ -51,15 +51,18 @@ This leaves out the `fetch` feature, so the binary has no `--fetch` and no code 
 
 - One binary per target, named `check-<version>-<target>`.
 - `SHA256SUMS`, one fingerprint per binary. See [fingerprints](fingerprints.md).
-- `NOTICE`, since every binary carries the schemas of VLRS and VCRS and VCRS's annexes, which are CC BY 4.0. It also holds the licence texts of the other code in a release binary: the crates, Rust's standard library and musl, with the copyright lines in their source files. After a change to `Cargo.lock` or to the Rust in `.github/workflows/release.yml`, run `.github/notice.sh`, which copies them again and needs `jq`, `rustup` and the network. `cargo test` fails when a text is missing.
+- `NOTICE`, since every binary carries the schemas of VLRS and VCRS and VCRS's annexes, which are CC BY 4.0. It also holds the licence texts of the other code in a release binary: the crates and Rust's standard library, with the copyright lines in their source files, and musl. After a change to `Cargo.lock` or to the Rust in `.github/workflows/release.yml`, run `.github/notice.sh`, which copies them again and needs `jq`, `rustup` and the network. `cargo test` fails when a text is missing.
 
-A crate can leave out a notice that its repository has. So `notice.sh` also searches the repository of every crate, at the commit the crate was published from, and lists the result in `.github/notice-upstream.tsv`. The last column names the licence files there that `NOTICE` doesn't hold, and `-` means none. To repeat the check, run the script: `git diff` then shows no change. Read every new name in that column. A file that belongs to code in a binary goes in `upstream_files` in the script. The names there now belong to:
+A crate can leave out a notice that its repository has. So `notice.sh` also searches the repository of every crate, at the commit the crate was published from, and lists the result in `.github/notice-upstream.tsv`. The last column names the licence files in that repository that `NOTICE` doesn't hold, and `-` means none. To repeat the check, run the script on a clean checkout: `git diff` then shows no change.
+
+After an update, read every new name in the last column. If the file belongs to code in a binary, add it to `upstream_files` in the script. The files listed now stay out of `NOTICE`, because they belong to:
 
 - other crates and other versions in the same repository, such as `aws-lc-fips-sys` and those of RustCrypto
 - code and data for tests: `googletest` in aws-lc and `third-party/chromium` in rustls-webpki
 - Jitter Entropy in aws-lc: the GPL 2, under which aws-lc doesn't pass it on, and a second wording of its BSD licence
-- `miniz`, the C library that miniz_oxide was ported from: the licence of miniz_oxide names the same holders
 - rustls: a `LICENSE` that only lists its three licences, whose texts are in `NOTICE`
+
+The search goes by file name and by lines that start with "Copyright", so it misses a holder named only in running text. One case is known: sha2 says that its code for 64-bit ARM was adapted from mbedtls, but neither the crate nor its repository names a holder. `NOTICE` therefore names none for it.
 
 The release workflow builds with one exact Rust, 1.88.0, because another version gives other bytes. It runs `.github/build.sh <target>`, which also replaces the paths of your machine, so that another folder gives the same bytes. `.github/build-test.sh` tests that on Linux. The C compiler still counts: GCC 13 and GCC 14 give different bytes.
 

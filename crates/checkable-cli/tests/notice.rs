@@ -8,7 +8,7 @@ use std::process::Command;
 
 /// The files that neither the toolchain nor a crate carries, and the hash of each text as NOTICE has it: with one line
 /// end at its end.
-const FROM_ELSEWHERE: [(&str, &str); 8] = [
+const FROM_ELSEWHERE: [(&str, &str); 10] = [
     (
         "musl 1.2.3: COPYRIGHT",
         "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af",
@@ -40,6 +40,14 @@ const FROM_ELSEWHERE: [(&str, &str); 8] = [
     (
         "compiler_builtins 0.1.158: libm/LICENSE.txt",
         "3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7",
+    ),
+    (
+        "miniz_oxide 0.9.1: miniz/LICENSE",
+        "6f20fa7672b00e2e975c291df737cf227addf3ad32e36fef3fe0f416e4664d3d",
+    ),
+    (
+        "miniz_oxide 0.8.8: miniz/LICENSE",
+        "6f20fa7672b00e2e975c291df737cf227addf3ad32e36fef3fe0f416e4664d3d",
     ),
 ];
 
@@ -339,7 +347,8 @@ fn the_notice_carries_the_licence_texts_of_everything_in_a_release_binary() {
     let line = "=".repeat(80);
     missing.extend(FROM_ELSEWHERE.iter().filter_map(|(entry, hash)| {
         let text = notice
-            .split_once(&format!("\n  {entry}\n{line}\n\n"))
+            .split_once(&format!("\n  {entry}\n"))
+            .and_then(|(_, rest)| rest.split_once(&format!("{line}\n\n")))
             .and_then(|(_, rest)| rest.split(&format!("\n{line}\n")).next());
         (text.map(|text| Fingerprint::of(text.as_bytes()).hex()).as_deref() != Some(*hash)).then_some(*entry)
     }));

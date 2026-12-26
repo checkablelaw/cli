@@ -26,8 +26,8 @@ libc 0.2.172	a5eab581f9c9c03f29e3edd4a4d4f850d748f2e9	https://github.com/rust-la
 libc 0.2.191	ccc2ff4aaab962f7fde7b8edda7379c045b1ca12	https://github.com/rust-lang/libc	-
 log 0.4.35	a46450ba763280c29d35b53aa8ad0ff1fc1d78d0	https://github.com/rust-lang/log	-
 memchr 2.7.4	8ad339524d857a2dd9e7231b497ed92aa0f5c334	https://github.com/BurntSushi/memchr	-
-miniz_oxide 0.8.8	f177ab233c9e38cec03f7b35b9e642246c893312	https://github.com/Frommi/miniz_oxide	miniz/LICENSE
-miniz_oxide 0.9.1	4e582392df3a739d2b0dfd2c537dc33e8942be38	https://github.com/Frommi/miniz_oxide	miniz/LICENSE
+miniz_oxide 0.8.8	f177ab233c9e38cec03f7b35b9e642246c893312	https://github.com/Frommi/miniz_oxide	-
+miniz_oxide 0.9.1	4e582392df3a739d2b0dfd2c537dc33e8942be38	https://github.com/Frommi/miniz_oxide	-
 object 0.36.7	5b66b69298f6198f9d5b5bb2a0b284b4d920a92c	https://github.com/gimli-rs/object	-
 once_cell 1.21.4	80fe900b21f6d76c1a2ed74d3343e8a3a88c46d0	https://github.com/matklad/once_cell	-
 percent-encoding 2.3.2	91377f48bf35011d042aa5abef9e7f2a0a625aaa	https://github.com/servo/rust-url	form_urlencoded/LICENSE-MIT
