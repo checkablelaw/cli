@@ -34,13 +34,27 @@ The lock comes with a source-core release. Copy it unchanged and commit it. Afte
 
 ## Update and go back
 
-`update` changes `source.lock` and nothing else, as its last step. When it fails, the lock and the installed core stay as they were. It tests the Source with the new core and lists the files that differ in the package. It skips that test when `reader.conf` names a program, because an update never runs code of the Source, and when the folder has no `facts.json`. Run `check source test` yourself then.
+`update` changes `source.lock` and nothing else, as its last step. When it fails, the lock and the installed core stay as they were. It tests the Source with the new core and lists the files that differ in the package. It skips that test when `reader.conf` names a program, because an update never runs code of the Source, and when the folder has no `facts.json`. The new core may then refuse the Source although the update passed, so run `check source test` and `check source build` yourself before you commit, for each package.
 
-To go back, also offline:
+A new core can ask for changes in other files, such as `reader.conf` and `cases.json`. When `update` tests the Source, it refuses until you make them. Build the package with the old core before you do: afterwards the old core may not read the Source, and then `update` has nothing to compare with.
+
+Commit `source.lock` together with every file you changed for the new core, and nothing else. To go back, revert that commit. Git refuses when you have edited one of its files since, so it overwrites no local work:
 
 ```sh
-git restore source.lock
+git revert <commit>
+```
+
+Before you commit, put the same files in the stash. `git diff` and `git status` show which ones changed. The stash takes all your edits in the files you name, and `git stash pop` brings them back:
+
+```sh
+git stash push -u source.lock reader.conf cases.json
+```
+
+`source.lock` alone is enough only when you changed nothing else for the new core. After either, also offline:
+
+```sh
 check source install
+check source test
 ```
 
 ## A reader of your own in Rust

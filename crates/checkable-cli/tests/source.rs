@@ -227,6 +227,70 @@ fn an_update_changes_only_the_lock_and_going_back_needs_no_release() {
 }
 
 #[test]
+fn the_advice_for_going_back_works_and_keeps_local_work() {
+    const BEFORE: &str = "git stash push -u source.lock <those files>";
+    const REFUSED: &str = "source-core 1.0.0 (a1a1a1a1a1a1) refuses this Source as it is now";
+    let desk = Desk::new("back");
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&desk.source)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.org"])
+            .args(args)
+            .output()
+            .unwrap();
+        (output.status.success(), String::from_utf8(output.stdout).unwrap())
+    };
+    let does = |args: &[&str]| assert!(git(args).0, "{args:?}");
+    let write = |name: &str, text: &str| fs::write(desk.source.join(name), text).unwrap();
+    let read = |name: &str| fs::read_to_string(desk.source.join(name)).unwrap();
+    write("README.md", "first\n");
+    does(&["init", "-q"]);
+    does(&["add", "."]);
+    does(&["commit", "-qm", "first"]);
+    desk.install();
+    write("README.md", "local work\n");
+    let (lock, facts) = (read("source.lock"), read("facts.json"));
+
+    let next = desk.release("1.1.0", &CORE.replace("LINE", "two"));
+    let said = desk.passes(&["update", "--from", next.to_str().unwrap()]);
+    assert!(said.contains(BEFORE) && !said.contains(REFUSED), "{said}");
+    does(&["stash", "push", "-u", "source.lock"]);
+    desk.passes(&["install"]);
+    desk.passes(&["test"]);
+    assert_eq!(read("source.lock"), lock);
+    assert_eq!(read("README.md"), "local work\n");
+
+    let other = desk.release("2.0.0", &CORE.replace("grep -q broken", "! grep -q broken"));
+    let other = other.to_str().unwrap();
+    desk.stops(1, &["update", "--from", other]);
+    write("facts.json", "broken for the old core\n");
+    write("added.json", "new\n");
+    let said = desk.passes(&["update", "--from", other]);
+    assert!(said.contains(BEFORE) && said.contains(REFUSED), "{said}");
+    does(&["stash", "push", "-u", "source.lock", "facts.json", "added.json"]);
+    desk.passes(&["install"]);
+    desk.passes(&["test"]);
+    assert_eq!(read("facts.json"), facts);
+    assert_eq!(read("README.md"), "local work\n");
+
+    does(&["stash", "pop"]);
+    assert_eq!(read("facts.json"), "broken for the old core\n");
+    assert_eq!(read("added.json"), "new\n");
+    desk.passes(&["test"]);
+    does(&["add", "source.lock", "facts.json", "added.json"]);
+    does(&["commit", "-qm", "second"]);
+    write("facts.json", "broken, and edited since\n");
+    assert!(!git(&["revert", "--no-edit", "HEAD"]).0);
+    assert_eq!(read("facts.json"), "broken, and edited since\n");
+    does(&["stash", "push", "facts.json"]);
+    does(&["revert", "--no-edit", "HEAD"]);
+    desk.passes(&["install"]);
+    desk.passes(&["test"]);
+    assert_eq!((read("source.lock"), read("facts.json")), (lock, facts));
+    assert_eq!(read("README.md"), "local work\n");
+}
+
+#[test]
 fn a_lock_that_check_cannot_follow_exactly_is_refused() {
     let desk = Desk::new("locks");
     let path = desk.source.join("source.lock");

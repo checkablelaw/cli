@@ -169,14 +169,15 @@ fn update(cores: &Path, release: &Path) -> Result<String, Stop> {
     }
 
     let difference = if !Path::new("facts.json").is_file() {
-        "there is no facts.json here, so no package is compared. Run check source test --package <folder> for each \
-         package before you commit\n"
+        "there is no facts.json here, so no package is compared, and the new core may refuse one. Before you commit, \
+         run check source test and check source build for each package, with --package <folder>\n"
             .into()
     } else if programs()?.is_empty() {
         compared(&old, &before, &new, &after)?
     } else {
-        "reader.conf names programs of this Source, and an update runs none of them, so the package isn't compared. \
-         Run check source test before you commit\n"
+        "reader.conf names programs of this Source, and an update runs none of them, so the package isn't compared, \
+         and the new core may refuse it. Before you commit, run check source test and check source build, for each \
+         package if there are more\n"
             .into()
     };
 
@@ -188,7 +189,11 @@ fn update(cores: &Path, release: &Path) -> Result<String, Stop> {
             Usage(format!("{LOCK}: {e}; it still pins {}", old.name()))
         })?;
     Ok(format!(
-        "{LOCK}: {} is now {}\n{difference}Only {LOCK} changed. To go back: git restore {LOCK}, then check source install\n",
+        "{LOCK}: {} is now {}\n{difference}\
+         This update changed only {LOCK}. Commit it together with every file you change for the new core: one git \
+         revert then takes all of it back\n\
+         To go back before you commit: git stash push -u {LOCK} <those files>, which keeps your changes in the stash\n\
+         After either: check source install, then check source test, for each package if there are more\n",
         old.name(),
         new.name()
     ))
@@ -206,7 +211,11 @@ fn compared(old: &Lock, before: &Path, new: &Lock, after: &Path) -> Result<Strin
     }
     Ok(match checked(before, &was)? {
         Ok(_) => difference(&files(&was)?, &files(&is)?),
-        Err(problem) => format!("no package to compare with, because the old core refuses this Source:\n{problem}"),
+        Err(problem) => format!(
+            "{problem}{} refuses this Source as it is now, so there is no package to compare with, and going back \
+             takes more than {LOCK}\n",
+            old.name()
+        ),
     })
 }
 
