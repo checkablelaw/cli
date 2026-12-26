@@ -45,7 +45,7 @@ CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
 cargo build --release --no-default-features
 ```
 
-This leaves out the `fetch` feature, so the binary has no `--fetch` and no code that reaches a network. It depends on `sha2` and `regex` and nothing else.
+This leaves out the `fetch` feature, so the binary has no `--fetch` and no code that reaches a network. It depends on `sha2`, `regex`, `toml` and `serde`, and on the crates those need.
 
 ## What a release holds
 
@@ -99,4 +99,5 @@ The standards' crates are named for the standard they implement. Every crate for
 |---|---|---|
 | `sha2` (RustCrypto) | `checkable-seal` | SHA-256 |
 | `regex` | `checkable-schema` | the `pattern` keyword of the schemas |
+| `toml`, with `serde` | `checkable-cli` | reading `Source.lock`, which must then equal the one spelling `check` writes |
 | `ureq` | `checkable-cli`, only with the `fetch` feature | HTTPS to the publisher, over rustls with webpki-roots |
