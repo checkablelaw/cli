@@ -39,12 +39,15 @@ Usage:
                                     show the submission; send it only with the fingerprint it shows
   check finding receipt <receipt>   read one of your own receipts
   check source install [--from <release>]
-                                    install the source-core that source.lock names, from a release's folder
-  check source test                 check a Source's files and the answers in its cases.json
-  check source build [<folder>]     build the Source's package in an empty folder (default: package)
+                                    install the source-core that Source.lock names, from a release's folder
+  check source test                 check the files and the expected answers of every package in Source.toml
+  check source build [<folder>]     build every package in an empty folder (default: package); of a Source with
+                                    more packages, each goes in <folder>/<its path>
   check source reader               build only the Source's own Rust reader, offline; test and build do this first
   check source update --from <release>
-                                    show what another source-core changes, and pin it in source.lock
+                                    show what another source-core changes, and pin it in Source.lock
+  check source manifest             print as JSON how the installed source-core reads Source.toml
+  check source lock [-]             check Source.lock, or a lock on stdin, and print it as JSON; runs no source-core
   check mcp                         serve validate_finding, submit_finding and get_finding_receipt over MCP on stdin
 
 What 'check law' takes:
@@ -57,10 +60,9 @@ Options:
   --cache <dir>      the publisher's bytes on disk (default: a standard's checker/cache, else
                      $XDG_CACHE_HOME/checkable or ~/.cache/checkable); check source keeps its cores in
                      source-core/ there
-  --from <release>   a source-core release on disk: a folder with its source.lock and its binaries
+  --from <release>   a source-core release on disk: a folder with its Source.lock and its binaries
   --standard <dir>   take the schemas from a standard's folder instead of the ones built in
-  --package <dir>    the package that check source tests or builds, when a Source holds more than one under one
-                     source.lock
+  --package <dir>    the one package that check source tests or builds, by its path in Source.toml (default: all)
   --supports         print which version of each standard this tool implements
   --version          print the tool's version
   --help             print this

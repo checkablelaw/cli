@@ -3,22 +3,60 @@ use crate::cache;
 use crate::output::{Outcome, Usage};
 use checkable_seal::{Fingerprint, Value, parse, write};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs;
-use std::io::{ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::io::{ErrorKind, Read, Write};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const LOCK: &str = "source.lock";
+const LOCK: &str = "Source.lock";
+const LOCK_BYTES: usize = 64 * 1024;
+/// The platforms a release can hold, under the names its files use.
+const PLATFORMS: [&str; 4] = [
+    "aarch64-apple-darwin",
+    "aarch64-unknown-linux-musl",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-musl",
+];
 const PACKAGE: &str = "package";
 /// The Rust that builds a reader, the same for every maker and in CI, whatever a rust-toolchain.toml says.
 const RUST: &str = "1.88";
 
-/// What `source.lock` pins: one release of source-core, with the SHA-256 of its binary for each platform.
+/// What `Source.lock` pins: one release of source-core, with the SHA-256 of its binary for each platform.
 #[derive(Debug, PartialEq)]
 struct Lock {
     version: String,
     commit: String,
     sha256: BTreeMap<String, String>,
+}
+
+/// One package of a Source, as the pinned core reads it from `Source.toml`.
+#[derive(Debug)]
+struct Package {
+    /// Its folder, from the root of the Source: `.` for a Source that is one package.
+    path: PathBuf,
+    /// The commands of the Source's own programs, each in words, as the core runs them in that folder.
+    programs: Vec<Vec<String>>,
+}
+
+impl Package {
+    /// This package's folder under `base`.
+    fn under(&self, base: &Path) -> PathBuf {
+        if self.path == Path::new(".") {
+            base.to_path_buf()
+        } else {
+            base.join(&self.path)
+        }
+    }
+
+    /// `text` under the package's name, or as it is for a Source that is one package.
+    fn says(&self, text: &str) -> String {
+        if self.path == Path::new(".") {
+            text.to_string()
+        } else {
+            format!("{}:\n{text}", self.path.display())
+        }
+    }
 }
 
 /// Why a command stopped: the Source or a release has a problem (exit code 1), or check could not run (2).
@@ -44,41 +82,38 @@ pub fn run(words: &[&str], args: &Args) -> Result<Outcome, Usage> {
         .unwrap_or_else(cache::default_dir)
         .join("source-core");
     let from = args.from.as_deref();
-    let package = args.package.as_deref();
-    if package.is_some() && !matches!(words, ["test" | "build" | "reader", ..]) {
+    let only = args.package.as_deref();
+    if only.is_some() && !matches!(words, ["test" | "build" | "reader", ..]) {
         return Err(Usage(
-            "--package goes with check source test, build and reader: the packages share one source.lock".into(),
+            "--package goes with check source test, build and reader: the packages share one Source.lock".into(),
         ));
     }
-    let done = match (words, from) {
-        (["install"], _) => install(&cores, from),
-        (["update"], Some(release)) => update(&cores, release),
-        (["update"], None) => Err(Stop::Usage(Usage(
-            "source-core has no public release yet: give a release's folder, with check source update --from <folder>"
-                .into(),
-        ))),
-        (["test" | "build" | "reader", ..], Some(_)) => Err(Stop::Usage(Usage(
+    if from.is_some() && !matches!(words, ["install" | "update"]) {
+        return Err(Usage(
             "--from goes with check source install and check source update".into(),
-        ))),
-        (["test"], None) => test(&cores, package),
-        (["reader"], None) => enter(package)
-            .map_err(Stop::from)
-            .and_then(|root| reader(&root))
-            .map(|built| {
-                if built.is_empty() {
-                    "reader.conf names no reader to build\n".into()
-                } else {
-                    built
-                }
-            }),
-        (["build"], None) => build(&cores, package, PACKAGE.as_ref()),
-        (["build", folder], None) => match (package, std::path::absolute(folder)) {
-            (None, _) => build(&cores, None, folder.as_ref()),
-            (_, Ok(folder)) => build(&cores, package, &folder),
-            (_, Err(e)) => Err(Usage(format!("{folder}: {e}")).into()),
+        ));
+    }
+    let done = match words {
+        ["install"] => install(&cores, from),
+        ["update"] => match from {
+            Some(release) => update(&cores, release),
+            None => Err(Stop::Usage(Usage(
+                "source-core has no public release yet: give a release's folder, with check source update --from \
+                 <folder>"
+                    .into(),
+            ))),
         },
+        ["test"] => test(&cores, only),
+        ["reader"] => only_reader(&cores, only),
+        ["build"] => build(&cores, only, PACKAGE.as_ref()),
+        ["build", folder] => build(&cores, only, folder.as_ref()),
+        ["manifest"] => manifest(&cores),
+        ["lock"] => lock(false),
+        ["lock", "-"] => lock(true),
         _ => Err(Stop::Usage(Usage(
-            "check source takes 'install', 'test', 'build [<empty folder>]', 'reader' or 'update'".into(),
+            "check source takes 'install', 'test', 'build [<empty folder>]', 'reader', 'update', 'manifest' or \
+             'lock [-]'"
+                .into(),
         ))),
     };
     let (passed, out, err) = match done {
@@ -86,7 +121,7 @@ pub fn run(words: &[&str], args: &Args) -> Result<Outcome, Usage> {
         Err(Stop::Failed(err)) => (false, String::new(), err),
         Err(Stop::Usage(usage)) => return Err(usage),
     };
-    if args.json {
+    if args.json && !matches!(words, ["manifest" | "lock", ..]) {
         let answer = Value::Object(vec![
             ("passed".into(), Value::Bool(passed)),
             ("text".into(), Value::String(out + &err)),
@@ -106,6 +141,14 @@ pub fn run(words: &[&str], args: &Args) -> Result<Outcome, Usage> {
 
 fn install(cores: &Path, from: Option<&Path>) -> Result<String, Stop> {
     let lock = Lock::read(Path::new(LOCK))?;
+    if let Some(release) = from
+        && Lock::read(&release.join(LOCK))? != lock
+    {
+        return Err(Stop::Failed(format!(
+            "{LOCK} isn't the one of the release in {}. Nothing was installed\n",
+            release.display()
+        )));
+    }
     let path = lock.path(cores)?;
     if lock.verified(&path)? {
         return Ok(format!("{} is already installed\n", lock.name()));
@@ -122,42 +165,157 @@ fn install(cores: &Path, from: Option<&Path>) -> Result<String, Stop> {
     Ok(format!("installed {}\n", lock.name()))
 }
 
-/// Goes to the package of a Source that holds more than one, and gives the Source's own folder. `source.lock` has to
-/// be read before.
-fn enter(package: Option<&Path>) -> Result<PathBuf, Usage> {
-    let root = folder(".")?;
-    if let Some(package) = package {
-        std::env::set_current_dir(package).map_err(|e| Usage(format!("{}: {e}", package.display())))?;
+/// Checks a lock by itself and prints it as JSON. It runs and installs nothing, so the lock may come from anyone.
+fn lock(stdin: bool) -> Result<String, Stop> {
+    let path = Path::new(if stdin { "stdin" } else { LOCK });
+    let bytes = if stdin {
+        let mut bytes = Vec::new();
+        std::io::stdin()
+            .take(LOCK_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| Usage(format!("stdin: {e}")))?;
+        bytes
+    } else {
+        read_lock(path)?
+    };
+    match Lock::parse(&bytes, path) {
+        Ok(lock) => Ok(lock.json()),
+        Err(Usage(problem)) => Err(Stop::Failed(problem + "\n")),
     }
-    Ok(root)
 }
 
-fn test(cores: &Path, package: Option<&Path>) -> Result<String, Stop> {
+fn manifest(cores: &Path) -> Result<String, Stop> {
+    let core = Lock::read(Path::new(LOCK))?.installed(cores)?;
+    ask(&core, &folder(".")?, &["manifest".as_ref()])?.map_err(Stop::Failed)
+}
+
+/// The packages of this Source, which only the core reads from `Source.toml`: all of them, or the one asked for.
+fn packages(core: &Path, root: &Path, only: Option<&Path>) -> Result<Vec<Package>, Stop> {
+    let text = ask(core, root, &["manifest".as_ref()])?.map_err(Stop::Failed)?;
+    let wrong = |problem: &str| Usage(format!("source-core manifest: {problem}"));
+    let value = parse(text.as_bytes()).map_err(|refused| wrong(&refused.to_string()))?;
+    if value.get("format") != Some(&Value::int(1)) {
+        return Err(wrong("this check reads format 1 only").into());
+    }
+    let mut packages = Vec::new();
+    for package in value.get("packages").and_then(Value::as_array).unwrap_or_default() {
+        let path = package
+            .get("path")
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .filter(|path| {
+                path == Path::new(".")
+                    || !path.as_os_str().is_empty() && path.components().all(|c| matches!(c, Component::Normal(_)))
+            })
+            .ok_or_else(|| wrong("a package's path isn't a folder in this Source"))?;
+        let programs = package
+            .get("programs")
+            .and_then(Value::as_array)
+            .and_then(|all| all.iter().map(|program| words(program.get("command")?)).collect())
+            .ok_or_else(|| wrong("a package's programs aren't a list of commands"))?;
+        packages.push(Package { path, programs });
+    }
+    if packages.is_empty() {
+        return Err(wrong("it names no package").into());
+    }
+    for package in packages.iter().filter(|p| p.path != Path::new(".")) {
+        if let Some(name) = spelled(&root.join(&package.path), LOCK)?.first() {
+            return Err(Stop::Failed(format!(
+                "{} doesn't belong there: the packages of a Source share the one {LOCK} in its root\n",
+                package.path.join(name).display()
+            )));
+        }
+    }
+    let Some(only) = only else { return Ok(packages) };
+    let plain = |path: &Path| -> PathBuf { path.components().filter(|c| *c != Component::CurDir).collect() };
+    let held: Vec<String> = packages.iter().map(|p| p.path.display().to_string()).collect();
+    packages.retain(|package| plain(&package.path) == plain(only));
+    if packages.is_empty() {
+        return Err(Usage(format!(
+            "{} isn't a package of this Source; it holds {}",
+            only.display(),
+            held.join(", ")
+        ))
+        .into());
+    }
+    Ok(packages)
+}
+
+fn words(command: &Value) -> Option<Vec<String>> {
+    let words = command.as_array()?.iter();
+    words.map(|word| word.as_str().map(str::to_string)).collect()
+}
+
+fn test(cores: &Path, only: Option<&Path>) -> Result<String, Stop> {
     let lock = Lock::read(Path::new(LOCK))?;
     let core = lock.installed(cores)?;
-    let built = reader(&enter(package)?)?;
+    let root = folder(".")?;
+    let packages = packages(&core, &root, only)?;
+    let mut said = readers(&root, &packages)?;
     let scratch = Scratch::new()?;
-    let out = checked(&core, &scratch.0.join(PACKAGE))?.map_err(Stop::Failed)?;
+    for package in &packages {
+        match checked(&core, &root, package, &scratch.0.join(PACKAGE))? {
+            Ok(out) => said += &package.says(&out),
+            Err(problem) => return Err(Stop::Failed(package.says(&problem))),
+        }
+    }
     Ok(format!(
-        "{built}{out}passed with {}: the files, and every answer in cases.json\n",
+        "{said}passed with {}: the files, and every expected answer\n",
         lock.name()
     ))
 }
 
-fn build(cores: &Path, package: Option<&Path>, folder: &Path) -> Result<String, Stop> {
+fn build(cores: &Path, only: Option<&Path>, base: &Path) -> Result<String, Stop> {
     let lock = Lock::read(Path::new(LOCK))?;
     let core = lock.installed(cores)?;
-    let built = reader(&enter(package)?)?;
-    let out = ask(&core, &["build-package".as_ref(), folder.as_os_str()])?.map_err(Stop::Failed)?;
-    Ok(format!("{built}{out}built with {}\n", lock.name()))
+    let root = folder(".")?;
+    let packages = packages(&core, &root, only)?;
+    let mut said = readers(&root, &packages)?;
+    let mut done: Vec<PathBuf> = Vec::new();
+    for package in &packages {
+        let stop = match package_in(&core, &root, package, base) {
+            Ok(Ok((out, path))) => {
+                said += &package.says(&out);
+                done.push(path);
+                continue;
+            }
+            Ok(Err(problem)) => Stop::Failed(package.says(&problem)),
+            Err(usage) => usage.into(),
+        };
+        // Half a Source must not pass for a whole one.
+        for path in &done {
+            let _ = empty(path);
+        }
+        return Err(stop);
+    }
+    Ok(format!("{said}built with {}\n", lock.name()))
 }
 
-/// Changes `source.lock` only as its last step, so that whatever goes wrong before it leaves the Source on the core
+/// Builds one package in its folder under `base`, and gives what the core said with that folder.
+fn package_in(
+    core: &Path,
+    root: &Path,
+    package: &Package,
+    base: &Path,
+) -> Result<Result<(String, PathBuf), String>, Usage> {
+    let path = std::path::absolute(package.under(base)).map_err(|e| Usage(format!("{}: {e}", base.display())))?;
+    if let Some(above) = path.parent() {
+        fs::create_dir_all(above).map_err(|e| Usage(format!("{}: {e}", above.display())))?;
+    }
+    let answer = ask(
+        core,
+        &package.under(root),
+        &["build-package".as_ref(), path.as_os_str()],
+    )?;
+    Ok(answer.map(|out| (out, path)))
+}
+
+/// Changes `Source.lock` only as its last step, so that whatever goes wrong before it leaves the Source on the core
 /// it had.
 fn update(cores: &Path, release: &Path) -> Result<String, Stop> {
     let old = Lock::read(Path::new(LOCK))?;
     let path = release.join(LOCK);
-    let bytes = read(&path)?;
+    let bytes = read_lock(&path)?;
     let new = Lock::parse(&bytes, &path)?;
     if new == old {
         return Ok(format!("{LOCK} already pins {}, and nothing changed\n", old.name()));
@@ -168,20 +326,28 @@ fn update(cores: &Path, release: &Path) -> Result<String, Stop> {
         new.install(&after, release)?;
     }
 
-    let difference = if !Path::new("facts.json").is_file() {
-        "there is no facts.json here, so no package is compared, and the new core may refuse one. Before you commit, \
-         run check source test and check source build for each package, with --package <folder>\n"
-            .into()
-    } else if programs()?.is_empty() {
-        compared(&old, &before, &new, &after)?
+    let after = new.installed(cores)?;
+    let root = folder(".")?;
+    let refused = |problem: String| {
+        Stop::Failed(format!(
+            "{problem}{} refuses this Source, so {LOCK} still pins {}\n",
+            new.name(),
+            old.name()
+        ))
+    };
+    let packages = packages(&after, &root, None).map_err(|stop| match stop {
+        Stop::Failed(problem) => refused(problem),
+        usage @ Stop::Usage(_) => usage,
+    })?;
+    let difference = if packages.iter().all(|package| package.programs.is_empty()) {
+        compared(&old, &before, &root, &packages, &after, refused)?
     } else {
-        "reader.conf names programs of this Source, and an update runs none of them, so the package isn't compared, \
-         and the new core may refuse it. Before you commit, run check source test and check source build, for each \
-         package if there are more\n"
+        "this Source has programs of its own, and an update runs none of them, so no package is compared, and the \
+         new core may refuse one. Before you commit, run check source test and check source build\n"
             .into()
     };
 
-    let part = PathBuf::from(format!(".{LOCK}.{}", std::process::id()));
+    let part = PathBuf::from(format!(".{LOCK}.part"));
     fs::write(&part, &bytes)
         .and_then(|()| fs::rename(&part, LOCK))
         .map_err(|e| {
@@ -193,101 +359,114 @@ fn update(cores: &Path, release: &Path) -> Result<String, Stop> {
          This update changed only {LOCK}. Commit it together with every file you change for the new core: one git \
          revert then takes all of it back\n\
          To go back before you commit: git stash push -u {LOCK} <those files>, which keeps your changes in the stash\n\
-         After either: check source install, then check source test, for each package if there are more\n",
+         After either: check source install, then check source test\n",
         old.name(),
         new.name()
     ))
 }
 
-fn compared(old: &Lock, before: &Path, new: &Lock, after: &Path) -> Result<String, Stop> {
+fn compared(
+    old: &Lock,
+    before: &Path,
+    root: &Path,
+    packages: &[Package],
+    after: &Path,
+    refused: impl Fn(String) -> Stop,
+) -> Result<String, Stop> {
     let scratch = Scratch::new()?;
     let (was, is) = (scratch.0.join("old"), scratch.0.join("new"));
-    if let Err(problem) = checked(after, &is)? {
-        return Err(Stop::Failed(format!(
-            "{problem}{} refuses this Source, so {LOCK} still pins {}\n",
-            new.name(),
-            old.name()
-        )));
+    for package in packages {
+        if let Err(problem) = checked(after, root, package, &is)? {
+            return Err(refused(package.says(&problem)));
+        }
     }
-    Ok(match checked(before, &was)? {
-        Ok(_) => difference(&files(&was)?, &files(&is)?),
-        Err(problem) => format!(
-            "{problem}{} refuses this Source as it is now, so there is no package to compare with, and going back \
-             takes more than {LOCK}\n",
-            old.name()
-        ),
+    for package in packages {
+        if let Err(problem) = checked(before, root, package, &was)? {
+            return Ok(format!(
+                "{}{} refuses this Source as it is now, so there is no package to compare with, and going back \
+                 takes more than {LOCK}\n",
+                package.says(&problem),
+                old.name()
+            ));
+        }
+    }
+    Ok(difference(&files(&was)?, &files(&is)?))
+}
+
+fn only_reader(cores: &Path, only: Option<&Path>) -> Result<String, Stop> {
+    let core = Lock::read(Path::new(LOCK))?.installed(cores)?;
+    let root = folder(".")?;
+    let built = readers(&root, &packages(&core, &root, only)?)?;
+    Ok(if built.is_empty() {
+        "Source.toml names no reader to build\n".into()
+    } else {
+        built
     })
 }
 
-/// The commands that `reader.conf` gives in its `.program` lines, read as source-core reads them.
-fn programs() -> Result<Vec<String>, Usage> {
-    let bytes = match fs::read("reader.conf") {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(Usage(format!("reader.conf: {e}"))),
-    };
-    Ok(String::from_utf8_lossy(&bytes)
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.starts_with('#'))
-        .filter_map(|line| line.split_once('='))
-        .filter(|(key, _)| key.trim().ends_with(".program"))
-        .map(|(_, command)| command.trim().to_string())
-        .collect())
-}
-
-/// Builds the Source's own reader when `reader.conf` runs a program from `reader/target/release/`, in this folder or,
-/// for a package, in one above it up to `root`. This runs code of the Source, so only a test or a build may call it.
-fn reader(root: &Path) -> Result<String, Stop> {
-    let commands = programs()?;
-    let named: BTreeSet<&str> = commands
-        .iter()
-        .flat_map(|command| command.split_whitespace())
-        .map(|word| word.strip_prefix("./").unwrap_or(word))
-        .filter(|word| word.contains("reader/target/"))
-        .collect();
+/// Builds every reader that a package runs from `reader/target/release/`, in its own folder or in one above it up to
+/// `root`, and each of them once. This runs code of the Source, so only a test or a build may call it.
+fn readers(root: &Path, packages: &[Package]) -> Result<String, Stop> {
     let mut projects = BTreeSet::new();
-    for program in &named {
-        // The build empties target/ first, so a path must not lead anywhere else.
-        let project = program.rsplit_once("/target/release/").and_then(|(project, name)| {
-            let above = project.strip_suffix("reader")?;
-            let plain = !name.is_empty()
-                && !name.starts_with('.')
-                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
-            (plain && above.replace("../", "").is_empty()).then_some(project)
-        });
-        let Some(project) = project else {
-            return Err(Stop::Failed(format!(
-                "reader.conf names {program}: a reader that check builds is reader/target/release/<name>, or for a \
-                 package ../reader/target/release/<name>\n"
-            )));
-        };
-        for file in ["Cargo.toml", "Cargo.lock"] {
-            if !Path::new(project).join(file).is_file() {
-                return Err(Stop::Failed(format!(
-                    "reader.conf names a reader to build, and {project}/{file} is missing\n"
-                )));
+    let mut programs = BTreeSet::new();
+    for package in packages {
+        for program in package
+            .programs
+            .iter()
+            .flatten()
+            .filter(|word| word.contains("reader/target/"))
+        {
+            // The build empties target/ first, so a path must not lead anywhere else.
+            let found = program
+                .strip_prefix("./")
+                .unwrap_or(program)
+                .rsplit_once("/target/release/")
+                .filter(|(project, name)| {
+                    let above = project.strip_suffix("reader");
+                    let plain = !name.is_empty()
+                        && !name.starts_with('.')
+                        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+                    plain && above.is_some_and(|above| above.replace("../", "").is_empty())
+                });
+            let Some((project, name)) = found else {
+                return Err(Stop::Failed(package.says(&format!(
+                    "Source.toml names {program}: a reader that check builds is reader/target/release/<name>, in the \
+                     package's folder or, with ../, in one above it\n"
+                ))));
+            };
+            let place = package.under(root).join(project);
+            for file in ["Cargo.toml", "Cargo.lock"] {
+                if !place.join(file).is_file() {
+                    return Err(Stop::Failed(package.says(&format!(
+                        "Source.toml names a reader to build, and {project}/{file} is missing\n"
+                    ))));
+                }
             }
+            let place = fs::canonicalize(&place).map_err(|e| Usage(format!("{}: {e}", place.display())))?;
+            let Ok(inside) = place.strip_prefix(root) else {
+                return Err(Stop::Failed(
+                    package.says(&format!("{project} is outside this Source\n")),
+                ));
+            };
+            programs.insert(inside.join("target/release").join(name));
+            projects.insert(inside.to_path_buf());
         }
-        if !folder(project)?.starts_with(root) {
-            return Err(Stop::Failed(format!("{project} is outside this Source\n")));
-        }
-        projects.insert(project);
     }
-    for project in projects {
+    for project in &projects {
         cargo_build(project)?;
     }
-    if let Some(program) = named.iter().find(|program| !Path::new(program).is_file()) {
+    if let Some(program) = programs.iter().find(|program| !program.is_file()) {
         return Err(Stop::Failed(format!(
-            "reader.conf names {program}, and building the reader doesn't make it\n"
+            "Source.toml names {}, and building the reader doesn't make it\n",
+            program.display()
         )));
     }
-    Ok(named
-        .iter()
-        .fold(String::new(), |said, program| said + "built " + program + "\n"))
+    Ok(programs.iter().fold(String::new(), |said, program| {
+        said + "built " + &program.display().to_string() + "\n"
+    }))
 }
 
-fn cargo_build(project: &str) -> Result<(), Stop> {
+fn cargo_build(project: &Path) -> Result<(), Stop> {
     // With an empty CARGO_HOME, a crate that only this machine has downloaded can't hide that vendor/ lacks it.
     let home = Scratch::new()?;
     let cargo = |arguments: &[&str]| {
@@ -312,7 +491,7 @@ fn cargo_build(project: &str) -> Result<(), Stop> {
     if !found.status.success() {
         return Err(missing(&String::from_utf8_lossy(&found.stderr)).into());
     }
-    let target = Path::new(project).join("target");
+    let target = project.join("target");
     empty(&target).map_err(|e| Usage(format!("{}: {e}", target.display())))?;
     let output = cargo(&["build", "--release", "--locked", "--offline", "--target-dir", "target"])
         .map_err(|e| missing(&e.to_string()))?;
@@ -320,8 +499,9 @@ fn cargo_build(project: &str) -> Result<(), Stop> {
         return Ok(());
     }
     Err(Stop::Failed(format!(
-        "{}the reader in {project}/ doesn't build offline with Rust {RUST}: cargo's message above says why\n",
-        String::from_utf8_lossy(&output.stderr)
+        "{}the reader in {}/ doesn't build offline with Rust {RUST}: cargo's message above says why\n",
+        String::from_utf8_lossy(&output.stderr),
+        project.display()
     )))
 }
 
@@ -348,17 +528,19 @@ fn folder(path: &str) -> Result<PathBuf, Usage> {
     fs::canonicalize(path).map_err(|e| Usage(format!("{path}: {e}")))
 }
 
-/// Everything `check source test` asks of a core. The core asks the questions in `cases.json` while it builds.
-fn checked(core: &Path, package: &Path) -> Result<Answer, Usage> {
-    match ask(core, &["check-inputs".as_ref()])? {
-        Ok(out) => Ok(ask(core, &["build-package".as_ref(), package.as_os_str()])?.map(|_| out)),
+/// Everything `check source test` asks of a core for one package. The core asks the questions in its cases while it
+/// builds.
+fn checked(core: &Path, root: &Path, package: &Package, base: &Path) -> Result<Answer, Usage> {
+    match ask(core, &package.under(root), &["check-inputs".as_ref()])? {
+        Ok(out) => Ok(package_in(core, root, package, base)?.map(|_| out)),
         refused => Ok(refused),
     }
 }
 
-fn ask(core: &Path, arguments: &[&std::ffi::OsStr]) -> Result<Answer, Usage> {
+fn ask(core: &Path, folder: &Path, arguments: &[&OsStr]) -> Result<Answer, Usage> {
     let output = Command::new(core)
         .args(arguments)
+        .current_dir(folder)
         .stdin(Stdio::null())
         .output()
         .map_err(|e| Usage(format!("{}: {e}", core.display())))?;
@@ -376,44 +558,93 @@ fn ask(core: &Path, arguments: &[&std::ffi::OsStr]) -> Result<Answer, Usage> {
 
 impl Lock {
     fn read(path: &Path) -> Result<Self, Usage> {
-        Self::parse(&read(path)?, path)
+        Self::parse(&read_lock(path)?, path)
     }
 
+    /// Reads the one layout that [`Lock::toml`] writes, and nothing else that TOML allows.
     fn parse(bytes: &[u8], path: &Path) -> Result<Self, Usage> {
         let wrong = |problem: &str| Usage(format!("{}: {problem}", path.display()));
-        let value = parse(bytes).map_err(|refused| wrong(&refused.to_string()))?;
-        let [format, core] = fields(&value, ["format", "source-core"]).map_err(|e| wrong(&e))?;
-        if *format != Value::int(1) {
-            return Err(wrong("this check reads format 1 only"));
+        let layout = || {
+            wrong(
+                "this isn't laid out as the lock of a source-core release, format 1. Copy that one unchanged: check \
+                 reads no other spelling",
+            )
+        };
+        if bytes.len() > LOCK_BYTES {
+            return Err(wrong("a lock is at most 64 KiB"));
         }
-        let [version, commit, sha256] = fields(core, ["version", "commit", "sha256"]).map_err(|e| wrong(&e))?;
-        let version = version
-            .as_str()
-            .filter(|v| {
-                v.starts_with(|c: char| c.is_ascii_digit())
-                    && v.bytes().all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
-            })
-            .ok_or_else(|| wrong("version isn't a version, such as 0.1.0"))?;
-        let commit = commit
-            .as_str()
-            .filter(|c| is_hex(c, 40))
-            .ok_or_else(|| wrong("commit isn't a full commit of 40 lowercase hex digits"))?;
-        let mut platforms = BTreeMap::new();
-        for (platform, digest) in sha256.as_object().unwrap_or_default() {
-            let digest = digest
-                .as_str()
-                .filter(|d| is_hex(d, 64))
-                .ok_or_else(|| wrong(&format!("the sha256 of {platform} isn't 64 lowercase hex digits")))?;
-            platforms.insert(platform.clone(), digest.to_string());
+        let text = std::str::from_utf8(bytes).map_err(|_| wrong("a lock is UTF-8"))?;
+        let (version, rest) = text
+            .strip_prefix("format = 1\n\n[source-core]\nversion = \"")
+            .and_then(|rest| rest.split_once("\"\ncommit = \""))
+            .ok_or_else(layout)?;
+        let (commit, rest) = rest.split_once("\"\n\n[source-core.sha256]\n").ok_or_else(layout)?;
+        let mut sha256 = BTreeMap::new();
+        for line in rest.lines() {
+            let (platform, digest) = line
+                .strip_suffix('"')
+                .and_then(|line| line.split_once(" = \""))
+                .ok_or_else(layout)?;
+            if !PLATFORMS.contains(&platform) {
+                return Err(wrong(&format!(
+                    "{platform:?} isn't a platform of source-core: {}",
+                    PLATFORMS.join(", ")
+                )));
+            }
+            if !is_hex(digest, 64) {
+                return Err(wrong(&format!(
+                    "the sha256 of {platform} isn't 64 lowercase hex digits"
+                )));
+            }
+            sha256.insert(platform.to_string(), digest.to_string());
         }
-        if platforms.is_empty() {
+        if !version.starts_with(|c: char| c.is_ascii_digit())
+            || !version
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
+        {
+            return Err(wrong("version isn't a version, such as 0.1.0"));
+        }
+        if !is_hex(commit, 40) {
+            return Err(wrong("commit isn't a full commit of 40 lowercase hex digits"));
+        }
+        if sha256.is_empty() {
             return Err(wrong("sha256 names no platform"));
         }
-        Ok(Lock {
+        let lock = Lock {
             version: version.to_string(),
             commit: commit.to_string(),
-            sha256: platforms,
-        })
+            sha256,
+        };
+        // Whatever the steps above let through, such as a platform twice or in another order, ends here.
+        if lock.toml() == text { Ok(lock) } else { Err(layout()) }
+    }
+
+    fn toml(&self) -> String {
+        let platforms: String = self.sha256.iter().fold(String::new(), |all, (platform, digest)| {
+            all + platform + " = \"" + digest + "\"\n"
+        });
+        format!(
+            "format = 1\n\n[source-core]\nversion = \"{}\"\ncommit = \"{}\"\n\n[source-core.sha256]\n{platforms}",
+            self.version, self.commit
+        )
+    }
+
+    fn json(&self) -> String {
+        let text = |text: &str| Value::String(text.to_string());
+        let sha256 = self
+            .sha256
+            .iter()
+            .map(|(platform, digest)| (platform.clone(), text(digest)));
+        let core = Value::Object(vec![
+            ("commit".into(), text(&self.commit)),
+            ("sha256".into(), Value::Object(sha256.collect())),
+            ("version".into(), text(&self.version)),
+        ]);
+        write(&Value::Object(vec![
+            ("format".into(), Value::int(1)),
+            ("source-core".into(), core),
+        ])) + "\n"
     }
 
     fn name(&self) -> String {
@@ -477,6 +708,9 @@ impl Lock {
             )));
         }
         let part = path.with_extension(format!("part-{}", std::process::id()));
+        if let Some(cores) = path.parent() {
+            remove_left_parts(cores);
+        }
         path.parent()
             .map_or(Ok(()), fs::create_dir_all)
             .and_then(|()| write_program(&part, &bytes))
@@ -486,6 +720,21 @@ impl Lock {
                 Usage(format!("{}: {e}", path.display()))
             })?;
         Ok(())
+    }
+}
+
+/// Removes what a killed install left. A younger one may be another install that still runs.
+fn remove_left_parts(cores: &Path) {
+    for entry in fs::read_dir(cores).into_iter().flatten().flatten() {
+        let part = entry.file_name().to_string_lossy().contains(".part-");
+        let age = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|at| at.elapsed().ok());
+        if part && age.is_some_and(|age| age.as_secs() > 3600) {
+            let _ = fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -510,17 +759,41 @@ fn is_hex(text: &str, length: usize) -> bool {
     text.len() == length && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// The named fields of an object that has these and no others. An unknown field may be one that a newer check obeys.
-fn fields<'a, const N: usize>(value: &'a Value, names: [&str; N]) -> Result<[&'a Value; N], String> {
-    let object = value.as_object().ok_or("a lock and its source-core are objects")?;
-    if let Some((name, _)) = object.iter().find(|(name, _)| !names.contains(&name.as_str())) {
-        return Err(format!("unknown field {name}"));
-    }
-    let mut found = [value; N];
-    for (place, name) in found.iter_mut().zip(names) {
-        *place = value.get(name).ok_or_else(|| format!("{name} is missing"))?;
+/// The names in `folder` that a Mac takes for `name`, whose file names ignore case, and that aren't it.
+fn misspelled(folder: &Path, name: &str) -> Result<Vec<String>, Usage> {
+    Ok(spelled(folder, name)?
+        .into_iter()
+        .filter(|found| found != name)
+        .collect())
+}
+
+/// The names in `folder` that are `name`, whatever their case.
+fn spelled(folder: &Path, name: &str) -> Result<Vec<String>, Usage> {
+    let wrong = |e: std::io::Error| Usage(format!("{}: {e}", folder.display()));
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder).map_err(wrong)? {
+        let entry = entry.map_err(wrong)?.file_name().to_string_lossy().into_owned();
+        if entry.eq_ignore_ascii_case(name) {
+            found.push(entry);
+        }
     }
     Ok(found)
+}
+
+/// The bytes of a `Source.lock` under exactly that name. Every system refuses `source.lock`, which a Mac would open.
+fn read_lock(path: &Path) -> Result<Vec<u8>, Usage> {
+    let folder = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    if let Some(name) = misspelled(folder, LOCK)?.first() {
+        return Err(Usage(format!(
+            "{} isn't read: a Source's lock is {LOCK}, in TOML. Remove {name}, and take {LOCK} from the source-core \
+             release",
+            folder.join(name).display()
+        )));
+    }
+    read(path)
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, Usage> {

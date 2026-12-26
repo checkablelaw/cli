@@ -4,14 +4,17 @@
 use checkable_seal::Fingerprint;
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
-/// Copies facts.json into the package, with a line of its own that a version can change.
+/// Copies facts.json into the package, with a line of its own that a version can change. This core's Source.toml holds
+/// the very answer to `manifest`, so that these tests would notice a check that reads the file itself.
 const CORE: &str = r#"#!/bin/sh
 case "$1" in
+  manifest) [ -f Source.toml ] || { echo "Source.toml is missing" >&2; exit 1; }; cat Source.toml ;;
   check-inputs)
-    p=$(sed -n 's/^edition.program = //p' reader.conf 2>/dev/null); [ -z "$p" ] || $p edition || exit 1
+    p=$(cat program 2>/dev/null); [ -z "$p" ] || $p edition || exit 1
     grep -q broken facts.json && { echo "facts.json is broken" >&2; exit 1; }; echo "ok facts.json" ;;
   build-package) mkdir -p "$2/inputs" && cp facts.json "$2/inputs/" && echo LINE > "$2/source.json" && echo "built in $2" ;;
   *) exit 2 ;;
@@ -32,9 +35,25 @@ impl Desk {
         fs::create_dir_all(&source).unwrap();
         fs::write(source.join("facts.json"), "{\"version\": \"0.1.0\"}\n").unwrap();
         let desk = Desk { root, source };
+        desk.names(&[(".", "")]);
         let first = desk.release("1.0.0", &CORE.replace("LINE", "one"));
-        fs::copy(first.join("source.lock"), desk.source.join("source.lock")).unwrap();
+        fs::copy(first.join("Source.lock"), desk.source.join("Source.lock")).unwrap();
         desk
+    }
+
+    /// Gives the Source these packages, each with the command of its own program, or none.
+    fn names(&self, packages: &[(&str, &str)]) {
+        let mut listed = Vec::new();
+        for (path, program) in packages {
+            let item = format!("{{\"use\": \"edition\", \"command\": [\"{program}\"]}}");
+            let programs = if program.is_empty() { "" } else { &item };
+            listed.push(format!(
+                "{{\"path\": \"{path}\", \"reader\": \"unknown to check\", \"programs\": [{programs}]}}"
+            ));
+            fs::write(self.source.join(path).join("program"), program).unwrap();
+        }
+        let text = format!("{{\"format\": 1, \"packages\": [{}]}}\n", listed.join(", "));
+        fs::write(self.source.join("Source.toml"), text).unwrap();
     }
 
     fn release(&self, version: &str, core: &str) -> PathBuf {
@@ -42,7 +61,7 @@ impl Desk {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join(format!("source-core-{version}-{}", platform())), core).unwrap();
         let digest = Fingerprint::of(core.as_bytes()).hex();
-        fs::write(dir.join("source.lock"), lock(version, &platform(), &digest)).unwrap();
+        fs::write(dir.join("Source.lock"), lock(version, &platform(), &digest)).unwrap();
         dir
     }
 
@@ -92,8 +111,8 @@ fn platform() -> String {
 
 fn lock(version: &str, platform: &str, digest: &str) -> String {
     format!(
-        "{{\n  \"format\": 1,\n  \"source-core\": {{\n    \"version\": \"{version}\",\n    \"commit\": \"{}\",\n    \
-         \"sha256\": {{\n      \"{platform}\": \"{digest}\"\n    }}\n  }}\n}}\n",
+        "format = 1\n\n[source-core]\nversion = \"{version}\"\ncommit = \"{}\"\n\n[source-core.sha256]\n{platform} = \
+         \"{digest}\"\n",
         "a1".repeat(20)
     )
 }
@@ -159,7 +178,7 @@ fn a_core_with_other_bytes_than_the_lock_names_is_never_installed_or_run() {
     desk.install();
     desk.passes(&["test"]);
 
-    let lock_path = desk.source.join("source.lock");
+    let lock_path = desk.source.join("Source.lock");
     fs::write(&lock_path, lock("1.0.0", &platform(), &"0".repeat(64))).unwrap();
     assert!(desk.stops(2, &["test"]).contains("isn't installed here"));
     desk.stops(1, &["install", "--from", "../source-core-1.0.0"]);
@@ -194,7 +213,7 @@ fn a_failed_update_leaves_the_source_and_its_core_as_they_were() {
 fn an_update_changes_only_the_lock_and_going_back_needs_no_release() {
     let desk = Desk::new("update");
     desk.install();
-    let old = fs::read(desk.source.join("source.lock")).unwrap();
+    let old = fs::read(desk.source.join("Source.lock")).unwrap();
     let mut source = tree(&desk.source);
     let same = desk.release("1.0.1", &CORE.replace("LINE", "'one'"));
     let next = desk.release("1.1.0", &CORE.replace("LINE", "two"));
@@ -210,8 +229,8 @@ fn an_update_changes_only_the_lock_and_going_back_needs_no_release() {
     assert!(said.contains("nothing changed"), "{said}");
 
     source.insert(
-        desk.source.join("source.lock"),
-        fs::read(next.join("source.lock")).unwrap(),
+        desk.source.join("Source.lock"),
+        fs::read(next.join("Source.lock")).unwrap(),
     );
     assert_eq!(tree(&desk.source), source);
     desk.passes(&["build", "../new"]);
@@ -220,7 +239,7 @@ fn an_update_changes_only_the_lock_and_going_back_needs_no_release() {
     for release in ["1.0.0", "1.0.1", "1.1.0"] {
         fs::remove_dir_all(desk.root.join(format!("source-core-{release}"))).unwrap();
     }
-    fs::write(desk.source.join("source.lock"), old).unwrap();
+    fs::write(desk.source.join("Source.lock"), old).unwrap();
     desk.passes(&["install"]);
     desk.passes(&["build", "../back"]);
     assert_eq!(fs::read(desk.root.join("back/source.json")).unwrap(), b"one\n");
@@ -228,7 +247,7 @@ fn an_update_changes_only_the_lock_and_going_back_needs_no_release() {
 
 #[test]
 fn the_advice_for_going_back_works_and_keeps_local_work() {
-    const BEFORE: &str = "git stash push -u source.lock <those files>";
+    const BEFORE: &str = "git stash push -u Source.lock <those files>";
     const REFUSED: &str = "source-core 1.0.0 (a1a1a1a1a1a1) refuses this Source as it is now";
     let desk = Desk::new("back");
     let git = |args: &[&str]| {
@@ -249,15 +268,15 @@ fn the_advice_for_going_back_works_and_keeps_local_work() {
     does(&["commit", "-qm", "first"]);
     desk.install();
     write("README.md", "local work\n");
-    let (lock, facts) = (read("source.lock"), read("facts.json"));
+    let (lock, facts) = (read("Source.lock"), read("facts.json"));
 
     let next = desk.release("1.1.0", &CORE.replace("LINE", "two"));
     let said = desk.passes(&["update", "--from", next.to_str().unwrap()]);
     assert!(said.contains(BEFORE) && !said.contains(REFUSED), "{said}");
-    does(&["stash", "push", "-u", "source.lock"]);
+    does(&["stash", "push", "-u", "Source.lock"]);
     desk.passes(&["install"]);
     desk.passes(&["test"]);
-    assert_eq!(read("source.lock"), lock);
+    assert_eq!(read("Source.lock"), lock);
     assert_eq!(read("README.md"), "local work\n");
 
     let other = desk.release("2.0.0", &CORE.replace("grep -q broken", "! grep -q broken"));
@@ -267,7 +286,7 @@ fn the_advice_for_going_back_works_and_keeps_local_work() {
     write("added.json", "new\n");
     let said = desk.passes(&["update", "--from", other]);
     assert!(said.contains(BEFORE) && said.contains(REFUSED), "{said}");
-    does(&["stash", "push", "-u", "source.lock", "facts.json", "added.json"]);
+    does(&["stash", "push", "-u", "Source.lock", "facts.json", "added.json"]);
     desk.passes(&["install"]);
     desk.passes(&["test"]);
     assert_eq!(read("facts.json"), facts);
@@ -277,7 +296,7 @@ fn the_advice_for_going_back_works_and_keeps_local_work() {
     assert_eq!(read("facts.json"), "broken for the old core\n");
     assert_eq!(read("added.json"), "new\n");
     desk.passes(&["test"]);
-    does(&["add", "source.lock", "facts.json", "added.json"]);
+    does(&["add", "Source.lock", "facts.json", "added.json"]);
     does(&["commit", "-qm", "second"]);
     write("facts.json", "broken, and edited since\n");
     assert!(!git(&["revert", "--no-edit", "HEAD"]).0);
@@ -286,30 +305,123 @@ fn the_advice_for_going_back_works_and_keeps_local_work() {
     does(&["revert", "--no-edit", "HEAD"]);
     desk.passes(&["install"]);
     desk.passes(&["test"]);
-    assert_eq!((read("source.lock"), read("facts.json")), (lock, facts));
+    assert_eq!((read("Source.lock"), read("facts.json")), (lock, facts));
     assert_eq!(read("README.md"), "local work\n");
+}
+
+/// `check source lock -`, which reads a lock from anyone on stdin, in a folder without a Source.
+fn lock_on_stdin(text: &[u8]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_check"))
+        .current_dir(std::env::temp_dir())
+        .args(["source", "lock", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // A lock past the limit is refused before all of it is read.
+    let _ = child.stdin.take().unwrap().write_all(text);
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn a_lock_from_anyone_is_checked_without_a_source_or_a_core() {
+    let examples = |folder: &str| {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/locks").join(folder);
+        let mut found: Vec<PathBuf> = tree(&folder).into_keys().collect();
+        found.retain(|path| path.extension().is_some_and(|e| e == "lock"));
+        assert!(!found.is_empty());
+        found
+    };
+    for path in examples("valid") {
+        let output = lock_on_stdin(&fs::read(&path).unwrap());
+        assert_eq!(output.status.code(), Some(0), "{path:?}: {output:?}");
+        assert_eq!(
+            output.stdout,
+            fs::read(path.with_extension("json")).unwrap(),
+            "{path:?}"
+        );
+    }
+    for path in examples("invalid") {
+        let output = lock_on_stdin(&fs::read(&path).unwrap());
+        assert_eq!(output.status.code(), Some(1), "{path:?}: {output:?}");
+        assert!(output.stdout.is_empty() && !output.stderr.is_empty(), "{path:?}");
+    }
 }
 
 #[test]
 fn a_lock_that_check_cannot_follow_exactly_is_refused() {
     let desk = Desk::new("locks");
-    let path = desk.source.join("source.lock");
+    let path = desk.source.join("Source.lock");
     let good = fs::read_to_string(&path).unwrap();
-    let (here, no_build) = (platform(), format!("no build for this platform, {}", platform()));
-    for (from, to, says) in [
-        (here.as_str(), "riscv64-elsewhere", no_build.as_str()),
-        (
-            "\"format\": 1",
-            "\"url\": \"https://example.org\", \"format\": 1",
-            "unknown field url",
-        ),
-        ("\"format\": 1", "\"format\": 2", "format 1 only"),
-        ("1.0.0", "1/../../evil", "isn't a version"),
-    ] {
-        fs::write(&path, good.replace(from, to)).unwrap();
-        let said = desk.stops(2, &["install", "--from", "../source-core-1.0.0"]);
+    let no_build = format!("no build for this platform, {}", platform());
+    let other = if cfg!(target_os = "macos") {
+        "x86_64-unknown-linux-musl"
+    } else {
+        "x86_64-apple-darwin"
+    };
+    let elsewhere = good.replace(&platform(), other);
+    for (lock, says) in [(elsewhere, no_build.as_str()), (good.replace("= 1", "= 2"), "format 1")] {
+        fs::write(&path, lock).unwrap();
+        let said = desk.stops(2, &["install"]);
         assert!(said.contains(says), "{said}");
     }
+    let digest = Fingerprint::of(b"").hex();
+    let more = if platform().as_str() < other {
+        good.clone() + other + " = \"" + &digest + "\"\n"
+    } else {
+        good.replace(&platform(), &format!("{other} = \"{digest}\"\n{}", platform()))
+    };
+    fs::write(&path, more).unwrap();
+    desk.passes(&["lock"]);
+    let said = desk.stops(1, &["install", "--from", "../source-core-1.0.0"]);
+    assert!(said.contains("isn't the one of the release"), "{said}");
+    fs::write(&path, &good).unwrap();
+    assert!(desk.passes(&["lock"]).starts_with("{\"format\":1,"));
+}
+
+#[test]
+fn a_lock_under_another_case_is_refused_on_every_system() {
+    let desk = Desk::new("case");
+    desk.install();
+    let next = desk.release("1.1.0", CORE);
+    let (lock, old) = (desk.source.join("Source.lock"), desk.source.join("source.lock"));
+    fs::rename(&lock, &old).unwrap();
+    for args in [
+        &["install"][..],
+        &["test"],
+        &["build"],
+        &["lock"],
+        &["update", "--from", next.to_str().unwrap()],
+    ] {
+        let said = desk.stops(2, args);
+        assert!(said.contains("source.lock isn't read"), "{said}");
+    }
+    let names = || fs::read_dir(&desk.source).unwrap().map(|e| e.unwrap().file_name());
+    assert!(names().any(|n| n == "source.lock") && !names().any(|n| n == "Source.lock"));
+    fs::rename(&old, &lock).unwrap();
+    desk.passes(&["test"]);
+    fs::rename(next.join("Source.lock"), next.join("source.lock")).unwrap();
+    desk.stops(2, &["update", "--from", next.to_str().unwrap()]);
+}
+
+#[test]
+fn an_install_removes_what_a_killed_one_left() {
+    let desk = Desk::new("left");
+    let cores = desk.root.join("cache/checkable/source-core");
+    fs::create_dir_all(&cores).unwrap();
+    let (old, young) = (cores.join("aa.part-1"), cores.join("bb.part-2"));
+    fs::write(&old, "").unwrap();
+    fs::write(&young, "").unwrap();
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(long_ago)
+        .unwrap();
+    desk.install();
+    assert!(!old.exists() && young.exists());
 }
 
 #[test]
@@ -331,7 +443,7 @@ fn add_reader(desk: &Desk) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     };
-    file("reader.conf", "edition.program = reader/target/release/reader\n");
+    desk.names(&[(".", "reader/target/release/reader")]);
     let package = |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
     file(
         "reader/Cargo.toml",
@@ -373,7 +485,7 @@ fn a_source_builds_its_own_reader_only_for_a_test_or_a_build() {
     let next = desk.release("1.1.0", &CORE.replace("LINE", "two"));
     desk.install();
     let said = desk.passes(&["update", "--from", next.to_str().unwrap()]);
-    assert!(said.contains("the package isn't compared"), "{said}");
+    assert!(said.contains("no package is compared"), "{said}");
     assert!(!desk.source.join("reader/target").exists() && !ran.exists());
 
     let said = desk.passes(&["test"]);
@@ -405,7 +517,6 @@ fn a_reader_that_does_not_build_never_falls_back_on_an_old_binary() {
     add_reader(&desk);
     desk.passes(&["reader"]);
     let ran = desk.source.join("ran");
-    let conf = desk.source.join("reader.conf");
     let refuses = |says: &str| {
         for args in [&["test"][..], &["build"]] {
             let said = desk.stops(1, args);
@@ -414,13 +525,13 @@ fn a_reader_that_does_not_build_never_falls_back_on_an_old_binary() {
         assert!(!ran.exists() && !desk.source.join("package").exists());
     };
 
-    fs::write(&conf, "edition.program = reader/target/release/other\n").unwrap();
+    desk.names(&[(".", "reader/target/release/other")]);
     refuses("building the reader doesn't make it");
-    fs::write(&conf, "edition.program = reader/target/release/../../src/main.rs\n").unwrap();
+    desk.names(&[(".", "reader/target/release/../../src/main.rs")]);
     refuses("reader/target/release/<name>");
     assert!(desk.source.join("reader/src/main.rs").exists());
 
-    fs::write(&conf, "edition.program = reader/target/release/reader\n").unwrap();
+    desk.names(&[(".", "reader/target/release/reader")]);
     fs::rename(desk.source.join("reader/vendor/made-up"), desk.root.join("made-up")).unwrap();
     refuses("doesn't build offline");
     fs::remove_file(desk.source.join("reader/Cargo.toml")).unwrap();
@@ -436,6 +547,7 @@ fn only_a_missing_rust_gets_the_advice_to_install_it() {
         .unwrap()
         .replace("edition", "rust-version = \"1.99\"\nedition");
     fs::write(&manifest, newer).unwrap();
+    desk.install();
     let said = desk.stops(1, &["reader"]);
     assert!(
         said.contains("1.99") && said.contains("cargo's message above"),
@@ -451,6 +563,7 @@ fn only_a_missing_rust_gets_the_advice_to_install_it() {
     let output = Command::new(env!("CARGO_BIN_EXE_check"))
         .current_dir(&desk.source)
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("XDG_CACHE_HOME", desk.root.join("cache"))
         .args(["source", "reader"])
         .output()
         .unwrap();
@@ -463,9 +576,100 @@ fn only_a_missing_rust_gets_the_advice_to_install_it() {
 }
 
 #[test]
-fn packages_share_one_lock_and_a_reader_may_depend_on_the_source_around_it() {
-    let desk = Desk::new("packages");
+fn a_workspace_tests_and_builds_every_package_with_one_reader_and_one_lock() {
+    const READER: &str = "../../reader/target/release/reader";
+    let desk = Desk::new("workspace");
+    let (nl, en) = ("packages/nl", "packages/en");
+    for path in [nl, en] {
+        fs::create_dir_all(desk.source.join(path)).unwrap();
+        fs::write(desk.source.join(path).join("facts.json"), path).unwrap();
+    }
     fs::remove_file(desk.source.join("facts.json")).unwrap();
+    add_reader(&desk);
+    desk.names(&[(nl, READER), (en, READER)]);
+    desk.install();
+
+    let said = desk.passes(&["test"]);
+    assert_eq!(
+        said.matches("built reader/target/release/reader\n").count(),
+        1,
+        "{said}"
+    );
+    let (first, second) = (said.find("packages/nl:\n"), said.find("packages/en:\n"));
+    assert!(first.is_some() && first < second, "{said}");
+
+    desk.passes(&["build"]);
+    for path in [nl, en] {
+        let facts = desk.source.join("package").join(path).join("inputs/facts.json");
+        assert_eq!(fs::read_to_string(facts).unwrap(), path);
+    }
+    desk.passes(&["build", "--package", "./packages/en/", "../out"]);
+    assert!(desk.root.join("out/packages/en").exists() && !desk.root.join("out/packages/nl").exists());
+    let said = desk.stops(2, &["test", "--package", "en"]);
+    assert!(said.contains("it holds packages/nl, packages/en"), "{said}");
+
+    fs::write(desk.source.join(en).join("facts.json"), "broken").unwrap();
+    let said = desk.stops(1, &["test"]);
+    assert_eq!(said, "packages/en:\nread by vendor\nfacts.json is broken\n");
+    desk.passes(&["test", "--package", nl]);
+
+    fs::write(desk.source.join(en).join("Source.lock"), "").unwrap();
+    assert!(desk.stops(1, &["test"]).contains("share the one Source.lock"));
+}
+
+#[test]
+fn a_build_in_which_one_package_fails_leaves_none() {
+    let desk = Desk::new("half");
+    for path in ["nl", "en"] {
+        fs::create_dir(desk.source.join(path)).unwrap();
+    }
+    fs::write(desk.source.join("nl/facts.json"), "nl").unwrap();
+    desk.names(&[("nl", ""), ("en", "")]);
+    desk.release("1.0.0", &CORE.replace("mkdir", "[ -f facts.json ] || exit 1; mkdir"));
+    fs::copy(
+        desk.root.join("source-core-1.0.0/Source.lock"),
+        desk.source.join("Source.lock"),
+    )
+    .unwrap();
+    desk.install();
+    assert!(desk.stops(1, &["build"]).starts_with("en:\n"));
+    assert!(tree(&desk.source.join("package")).is_empty());
+    fs::write(desk.source.join("en/facts.json"), "en").unwrap();
+    desk.passes(&["build"]);
+}
+
+#[test]
+fn an_update_compares_every_package_and_a_refused_one_keeps_the_lock() {
+    let desk = Desk::new("update-all");
+    for path in ["nl", "en"] {
+        fs::create_dir(desk.source.join(path)).unwrap();
+        fs::write(desk.source.join(path).join("facts.json"), path).unwrap();
+    }
+    desk.names(&[("nl", ""), ("en", "")]);
+    desk.install();
+    let next = desk.release(
+        "1.1.0",
+        &CORE.replace("echo LINE", "grep -q nl facts.json && echo LINE"),
+    );
+    let before = tree(&desk.source);
+    let said = desk.stops(1, &["update", "--from", next.to_str().unwrap()]);
+    assert!(
+        said.contains("en:\n") && said.contains("still pins source-core 1.0.0"),
+        "{said}"
+    );
+    assert_eq!(tree(&desk.source), before);
+
+    let next = desk.release("1.2.0", &CORE.replace("echo LINE", "grep nl facts.json; echo LINE"));
+    let said = desk.passes(&["update", "--from", next.to_str().unwrap()]);
+    assert!(
+        said.contains("  changed  en/source.json\n  changed  nl/source.json\n"),
+        "{said}"
+    );
+}
+
+#[test]
+fn packages_with_a_reader_each_may_share_the_source_around_them() {
+    let desk = Desk::new("packages");
     let file = |name: String, text: &str| {
         let path = desk.source.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -476,10 +680,6 @@ fn packages_share_one_lock_and_a_reader_may_depend_on_the_source_around_it() {
     file("src/lib.rs".into(), "pub const WORD: &str = \"the root\";\n");
     for language in ["nl", "en"] {
         file(format!("{language}/facts.json"), language);
-        file(
-            format!("{language}/reader.conf"),
-            "edition.program = reader/target/release/reader\n",
-        );
         file(
             format!("{language}/reader/Cargo.toml"),
             &(package("reader") + "[dependencies]\nshared = { path = \"../..\" }\n"),
@@ -494,56 +694,80 @@ fn packages_share_one_lock_and_a_reader_may_depend_on_the_source_around_it() {
             &format!("fn main() {{ println!(\"{language} from {{}}\", shared::WORD); }}\n"),
         );
     }
+    let own = "reader/target/release/reader";
+    desk.names(&[("nl", own), ("en", own)]);
     desk.install();
-    for language in ["nl", "en"] {
-        let said = desk.passes(&["test", "--package", language]);
-        assert!(said.contains(&format!("{language} from the root\n")), "{said}");
-        desk.passes(&["build", "--package", language, &format!("../{language}-out")]);
-        let facts = desk.root.join(format!("{language}-out/inputs/facts.json"));
-        assert_eq!(fs::read_to_string(facts).unwrap(), language);
+    let said = desk.passes(&["test"]);
+    for line in ["nl from the root\n", "en from the root\n"] {
+        assert!(said.contains(line), "{said}");
     }
-    desk.passes(&["build", "--package", "nl"]);
-    assert!(desk.source.join("nl/package/source.json").exists());
 
-    let conf = desk.source.join("en/reader.conf");
-    fs::write(&conf, "edition.program = ../reader/target/release/reader\n").unwrap();
-    fs::rename(desk.source.join("nl/reader"), desk.source.join("reader")).unwrap();
-    let manifest = desk.source.join("reader/Cargo.toml");
-    let nearer = fs::read_to_string(&manifest).unwrap().replace("../..", "..");
-    fs::write(&manifest, nearer).unwrap();
-    let said = desk.passes(&["test", "--package", "en"]);
-    assert!(
-        said.starts_with("built ../reader/target/release/reader\nnl from the root\n"),
-        "{said}"
-    );
-
-    fs::write(&conf, "edition.program = ../../reader/target/release/reader\n").unwrap();
-    let outside = desk.root.join("reader/target/release/reader");
+    let outside = desk.root.join(own);
     fs::create_dir_all(outside.parent().unwrap()).unwrap();
     for name in ["Cargo.toml", "Cargo.lock", "target/release/reader"] {
         fs::write(desk.root.join("reader").join(name), "").unwrap();
     }
-    assert!(
-        desk.stops(1, &["test", "--package", "en"])
-            .contains("outside this Source")
-    );
+    for (program, says) in [
+        ("../../reader/target/release/reader", "outside this Source"),
+        ("../nl/../nl/reader/target/release/reader", "Source.toml names"),
+    ] {
+        desk.names(&[("nl", own), ("en", program)]);
+        let said = desk.stops(1, &["test"]);
+        assert!(said.contains(says), "{said}");
+    }
     assert!(outside.exists());
-    fs::write(&conf, "edition.program = ../nl/../reader/target/release/reader\n").unwrap();
-    assert!(
-        desk.stops(1, &["test", "--package", "en"])
-            .contains("reader.conf names")
-    );
-    fs::write(&conf, "edition.program = ../reader/target/release/reader\n").unwrap();
-
-    let next = desk.release("1.1.0", &CORE.replace("LINE", "two"));
-    let said = desk.passes(&["update", "--from", next.to_str().unwrap()]);
-    assert!(said.contains("no package is compared"), "{said}");
-    assert!(
-        desk.passes(&["test", "--package", "en"])
-            .contains("passed with source-core 1.1.0")
-    );
     assert!(
         desk.stops(2, &["install", "--package", "nl"])
-            .contains("share one source.lock")
+            .contains("share one Source.lock")
     );
+}
+
+#[test]
+fn check_follows_the_manifest_of_the_core_and_reads_none_itself() {
+    let desk = Desk::new("manifest");
+    assert!(desk.stops(2, &["manifest"]).contains("isn't installed here"));
+    desk.install();
+    let path = desk.source.join("Source.toml");
+    let good = fs::read_to_string(&path).unwrap();
+    assert_eq!(desk.passes(&["manifest"]), good);
+    for (text, says) in [
+        ("{\"format\": 2}", "format 1 only"),
+        ("{\"format\": 1, \"packages\": []}", "names no package"),
+        (
+            "{\"format\": 1, \"packages\": [{\"path\": \"../x\", \"programs\": []}]}",
+            "isn't a folder in this Source",
+        ),
+        (
+            "{\"format\": 1, \"packages\": [{\"path\": \"\", \"programs\": []}]}",
+            "isn't a folder in this Source",
+        ),
+        ("{\"format\": 1, \"packages\": [{\"path\": \".\"}]}", "aren't a list"),
+        (
+            "{\"format\": 1, \"packages\": [{\"path\": \".\", \"programs\": [\"sh x\"]}]}",
+            "aren't a list",
+        ),
+    ] {
+        fs::write(&path, text).unwrap();
+        for args in [&["test"][..], &["build"]] {
+            let said = desk.stops(2, args);
+            assert!(said.contains(says), "{said}");
+        }
+    }
+    fs::remove_file(&path).unwrap();
+    for args in [&["manifest"][..], &["test"], &["build"], &["reader"]] {
+        assert_eq!(desk.stops(1, args), "Source.toml is missing\n");
+    }
+
+    // A real core refuses the whole Source for one bad member, and names it.
+    let names = "wrong_member\tpackages/en\tit has no Source.toml";
+    let core = CORE.replace("cat Source.toml ;;", &format!("printf '{names}\\n' >&2; exit 1 ;;"));
+    fs::write(&path, good).unwrap();
+    let strict = desk.release("1.1.0", &core);
+    fs::copy(strict.join("Source.lock"), desk.source.join("Source.lock")).unwrap();
+    desk.passes(&["install", "--from", "../source-core-1.1.0"]);
+    let before = tree(&desk.source);
+    for args in [&["test"][..], &["build"]] {
+        assert_eq!(desk.stops(1, args), format!("{names}\n"));
+    }
+    assert_eq!(tree(&desk.source), before);
 }

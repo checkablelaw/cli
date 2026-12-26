@@ -1,0 +1,8 @@
+format = 1
+
+[source-core]
+version = "0.18.0-trial.10"
+commit = "ce190ccd1be26659435f2f2be16c587cd28f6e9d"
+
+[source-core.sha256]
+x86_64-unknown-linux-musl = "aee2eb23f1c90d106563d4e0244500de9ae5798c9ff95950c767a22777e54530"
