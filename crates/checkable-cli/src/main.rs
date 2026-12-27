@@ -20,6 +20,8 @@ const HELP: &str = concat!(
 
 Usage:
   check law <path>                  check a file or folder against VLRS; check names what it took it for
+  check law <citation> --source <dir> [--pin <sha256:...>] [--text <file>] [--json]
+                                    compare one citation with a local Source, without fetching or using a cache
   check seal <file> [<file>...]     check a Seal statement, and the files it points at that you give
   check seal fingerprint <file>     print the fingerprint of a file's bytes
   check seal canonical <file>       print a JSON file in its canonical form (RFC 8785)
@@ -57,9 +59,9 @@ What 'check law' takes:
 
 Options:
   --json             print one JSON object for machines
-  --source <dir>     compare a single citation with a built Source package, offline
+  --source <dir>     check validity: article, paragraph, edition, dates and unit status in a built Source
   --pin <sha256:...> require this fingerprint of source.json with --source
-  --text <file>      compare numbered plain text with a whole BWB article from --source (bwb-lids-v1)
+  --text <file>      check fidelity: numbered plain text against a whole BWB article from --source (bwb-lids-v1)
   --fetch            fetch the publisher's bytes that the cache lacks, at most 2 requests a second
   --cache <dir>      the publisher's bytes on disk (default: a standard's checker/cache, else
                      $XDG_CACHE_HOME/checkable or ~/.cache/checkable); check source keeps its cores in
@@ -74,8 +76,10 @@ Options:
 check reads only the files it is given, and check source the folder you run it in. It reaches the network only with
 --fetch, and to submit a finding or read a receipt. Those two need CHECK_TOKEN and CHECK_API_URL in the environment; there is no
 default address.
-Exit code 0 when everything checked passed, 1 when a check failed, 2 when check could not run.
-With --source, exit 3 means insufficient evidence and no contradiction.
+For one citation, integrity reports document and passage separately. Without a passage fingerprint, a VLRS
+pass leaves passage identity open. No check decides whether the law applies to a case.
+Exit codes: 0 passed, 1 failed or contradicted, 2 could not run, 3 insufficient evidence with --source
+and no failure or contradiction.
 Checkable Law, the standards check implements: https://checkablelaw.org
 "
 );

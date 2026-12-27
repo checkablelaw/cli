@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0]
+
+**Added**
+- Integrity reports document and passage fingerprints separately for a single citation. A missing passage fingerprint leaves passage identity open even when the citation passes VLRS.
+- Validity compares a citation with a local Source package, including article, paragraph, edition, dates and unit status. An optional pin checks the package manifest. BWB index@3 cannot establish current status.
+- Fidelity compares numbered plain text with one whole BWB article under the `bwb-lids-v1` rules.
+- Terminal and JSON reports distinguish a contradiction (exit 1) from insufficient Source evidence alone (exit 3). Exit 2 means the check could not run. See [Checking a citation](https://checkablelaw.org/docs/checking-a-citation) and [Output and exit codes](https://checkablelaw.org/docs/output).
+
 ## [0.2.0] - 2026-12-27
 
 **Added**

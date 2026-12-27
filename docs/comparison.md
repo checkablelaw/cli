@@ -1,6 +1,6 @@
 # How Checkable CLI compares with the other checkers
 
-This page describes release 0.2.0. Release 0.1.0 can't check the VLRS 0.1.0-beta.2 draft. If a checker passes what should fail, report it privately in that checker's repository, as [the security policy](https://github.com/checkablelaw/.github/blob/main/SECURITY.md) says.
+This page describes version 0.3.0. The comparisons cover the standards. The [separate citation checks](https://checkablelaw.org/docs/checking-a-citation) also report what a Source and displayed text establish. Release 0.1.0 can't check the VLRS 0.1.0-beta.2 draft. If a checker passes what should fail, report it privately in that checker's repository, as [the security policy](https://github.com/checkablelaw/.github/blob/main/SECURITY.md) says.
 
 Two checkers check VLRS, and two check VCRS, and either one is enough. Neither needs the other, and neither needs Steddle. They were written apart. If they disagree, open an issue: a disagreement is a bug in one of them or a gap in the text.
 
