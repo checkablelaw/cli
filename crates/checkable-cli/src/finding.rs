@@ -40,7 +40,7 @@ pub fn run(words: &[&str], args: &Args) -> Result<Outcome, Usage> {
         }
         ["receipt", receipt] => Ok(printed(&get_receipt(receipt), args.json)),
         _ => Err(Usage(
-            "check finding takes 'validate <file>', 'submit <file>' or 'receipt <receipt>'".into(),
+            "validate and submit need a file; receipt needs a receipt ID. See:\ncheck finding --help".into(),
         )),
     }
 }
@@ -341,10 +341,15 @@ fn preview(path: &str, submission: &Submission, json: bool) -> Outcome {
     lines(&value, "", &mut out);
     Outcome::Printed {
         out: format!("{out}\nfingerprint {}\n", submission.fingerprint),
-        err: format!(
-            "Nothing was sent. To send exactly this to the private intake:\n  check finding submit {path} {CONFIRM}{}\n",
-            submission.fingerprint
-        ),
+        err: if path.chars().any(char::is_control) {
+            "Nothing was sent. Use a file name without control characters and preview again.\n".into()
+        } else {
+            format!(
+                "Nothing was sent. To send exactly this to the private intake:\n  check finding submit '{}' {CONFIRM}{}\n",
+                path.replace('\'', "'\\''"),
+                submission.fingerprint
+            )
+        },
         code: 2,
     }
 }

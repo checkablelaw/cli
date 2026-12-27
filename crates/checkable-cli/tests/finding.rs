@@ -225,6 +225,27 @@ fn a_submission_the_contract_does_not_allow_is_refused_offline() {
 }
 
 #[test]
+fn copied_confirmation_preserves_the_report_path() {
+    let intake = Intake::start(&[]);
+    let path = file("Ada's report.json", EXAMPLE);
+    let shown = intake.check("ada-token", &["finding", "submit", path.to_str().unwrap()]);
+    assert_eq!(shown.status.code(), Some(2));
+    assert_eq!(intake.held(), 0);
+    let hint = String::from_utf8(shown.stderr).unwrap();
+    let sent = Command::new("/bin/sh")
+        .env("PATH", Path::new(env!("CARGO_BIN_EXE_check")).parent().unwrap())
+        .env("CHECK_API_URL", &intake.url)
+        .env("CHECK_TOKEN", "ada-token")
+        .env("NO_PROXY", "127.0.0.1")
+        .arg("-c")
+        .arg(hint.lines().last().unwrap())
+        .output()
+        .unwrap();
+    assert!(sent.status.success(), "{sent:?}");
+    assert_eq!(intake.held(), 1);
+}
+
+#[test]
 fn nothing_is_sent_without_the_fingerprint_of_what_was_read() {
     let intake = Intake::start(&[]);
     let path = file("confirm.json", EXAMPLE);
