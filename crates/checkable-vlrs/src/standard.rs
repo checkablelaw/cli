@@ -311,7 +311,16 @@ impl<'a> Vectors<'a> {
             .into_iter()
             .chain(reference.at(&["resolution", "target_citation"]))
             .collect();
-        let problems: Vec<String> = cites.iter().filter_map(|c| self.citation(c, publisher).err()).collect();
+        let mut problems: Vec<String> = cites.iter().filter_map(|c| self.citation(c, publisher).err()).collect();
+        // The replay above reads the span of a reference that has a resolution.
+        if problems.is_empty()
+            && !reference.has("resolution")
+            && reference.has("source")
+            && reference.has("reference_span")
+            && let Err(e) = self.reference_span(reference, publisher)
+        {
+            problems.push(format!("reference_span: {e}"));
+        }
         let label = if problems.is_empty() {
             rehashed(&cites)
         } else {
@@ -406,19 +415,26 @@ impl<'a> Vectors<'a> {
     /// span states, where it states one.
     fn names_target(&self, reference: &Value, publisher: &mut dyn Publisher) -> Result<bool, String> {
         let tag = &self.tag(reference, publisher)?;
-        let reference_span = reference
-            .get("reference_span")
-            .ok_or("the reference has no reference_span")?;
         let target = reference
             .at(&["target", "regulation"])
             .and_then(Value::as_str)
             .filter(|t| !t.is_empty())
             .ok_or("the target has no regulation")?;
-        let fingerprint_holds =
-            span_fingerprint(reference_span)?.is_none_or(|want| Fingerprint::of(tag).to_string() == want);
+        let fingerprint_holds = holds_fingerprint(reference, tag)?;
         Ok(tag.starts_with(b"<extref")
             && tag.windows(target.len()).any(|w| w == target.as_bytes())
             && fingerprint_holds)
+    }
+
+    /// Checks the span a reference states for itself as core 5.4 checks a citation's: its bounds, and its
+    /// fingerprint where it states one.
+    fn reference_span(&self, reference: &Value, publisher: &mut dyn Publisher) -> Result<(), String> {
+        let tag = self.tag(reference, publisher)?;
+        if holds_fingerprint(reference, &tag)? {
+            Ok(())
+        } else {
+            Err("the span doesn't have the fingerprint it states".into())
+        }
     }
 
     /// Fetches a citation's document, then checks its fingerprint and the fingerprint of its span (core 5.4).
@@ -573,6 +589,14 @@ fn span_fingerprint(s: &Value) -> Result<Option<&str>, String> {
         Some(Value::String(stated)) => Ok(Some(stated)),
         Some(_) => Err("a span has a fingerprint that is not a string".into()),
     }
+}
+
+/// Whether `tag`, the bytes of a reference's own span, has the fingerprint that span states, where it states one.
+fn holds_fingerprint(reference: &Value, tag: &[u8]) -> Result<bool, String> {
+    let stated = reference.get("reference_span").map(span_fingerprint).transpose()?;
+    Ok(stated
+        .flatten()
+        .is_none_or(|want| Fingerprint::of(tag).to_string() == want))
 }
 
 fn span(s: &Value, length: usize) -> Result<std::ops::Range<usize>, String> {

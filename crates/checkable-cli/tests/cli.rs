@@ -852,6 +852,55 @@ fn law_claims_no_hashing_for_a_citation_that_fails() {
     }
 }
 
+/// A reference states a span of its own beside its source's. Without a resolution nothing else reads it.
+#[test]
+fn law_checks_the_span_of_a_reference_without_a_resolution() {
+    let document = "An invented law. Article 1. Lanterns are lit at dusk.";
+    let length = document.len();
+    let print = |text: &str| checkable_seal::Fingerprint::of(text.as_bytes());
+    let cache = scratch_dir("reference-span-cache");
+    std::fs::write(cache.join(format!("blob-{}", print(document).hex())), document).unwrap();
+    let stated = |text: &str| format!(r#","fingerprint":"{}""#, print(text));
+    let outside = Some("lies outside the document of 53 bytes");
+    for (start, end, of_span, problem) in [
+        (28, length, String::new(), None),
+        (28, length, stated(&document[28..]), None),
+        (28, length + 1, String::new(), outside),
+        (28, length + 1, stated(&document[28..]), outside),
+        (28, 99_999_999, String::new(), outside),
+        (30, 20, String::new(), Some("the span 30..20 ends before it starts")),
+        (28, length, stated("other words"), Some("doesn't have the fingerprint")),
+        (28, length, r#","fingerprint":null"#.into(), Some(NOT_A_STRING)),
+    ] {
+        let reference = scratch(
+            "reference-span.json",
+            &format!(
+                r#"{{"source":{{"register":"x","jurisdiction":"xx","regulation":"X-1","rendition":"1","unit":{{"kind":"article","number":"1"}},"fingerprint":"{}","span":{{"start":17,"end":{length}}},"publisher_url":"https://example.invalid/x","basis":"mechanical"}},"asserted":"register","target":{{"register":"x","regulation":"X-2","unit":{{"kind":"article","number":"2"}}}},"reference_span":{{"start":{start},"end":{end}{of_span}}}}}"#,
+                print(document)
+            ),
+        );
+        let out = check(&["law", reference.to_str().unwrap(), "--cache", cache.to_str().unwrap()]);
+        let said = stdout(&out);
+        assert_eq!(
+            out.status.code(),
+            Some(i32::from(problem.is_some())),
+            "{start}..{end}{of_span}: {said}"
+        );
+        let mut lines = said.lines().skip_while(|line| !line.contains("1 citation(s)"));
+        let found = lines.next().unwrap();
+        assert_eq!(
+            found.starts_with("ok "),
+            problem.is_none(),
+            "{start}..{end}{of_span}: {said}"
+        );
+        assert_eq!(found.contains("re-hashed"), problem.is_none(), "{said}");
+        if let Some(problem) = problem {
+            let why = lines.next().unwrap();
+            assert!(why.contains("reference_span: ") && why.contains(problem), "{said}");
+        }
+    }
+}
+
 /// A span's fingerprint is optional, but one that is there and isn't a string is not an absent one.
 #[test]
 fn law_fails_a_vector_with_a_span_fingerprint_that_is_not_a_string() {
