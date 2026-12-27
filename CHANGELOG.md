@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2026-12-27
 
 **Added**
 - `check law` implements VLRS 0.1.0-beta.2, the current draft, published for comment and not released, beside the released 0.1.0-beta.1. It checks a folder against the version the folder names, with that version's schemas (core 9), so a folder made under 0.1.0-beta.1, such as the Dutch run, passes as it did.
@@ -30,6 +30,10 @@
 - The same holds for a reference's own span, `reference_span`, in a reference without a resolution: it has to lie in the source's document and match the fingerprint it states, if any. `check law` only read it for a reference with a resolution.
 - A span fingerprint that is not a string, such as `null`, fails the check of the citation or of the reference's span. `check law` used to take it for an absent one there, so only the schema line failed.
 - `check law` says that a document or a span was re-hashed only after the whole citation passed, and of a span only when the citation states its fingerprint. Without one, it says that it checked the span's bounds only. When a citation fails, it says that the verification failed, with the reason. The line about `tag_check` no longer says that it was recomputed when the tag could not be read.
+
+**Known limits**
+- For the rows of a run's folder or a `.jsonl` file, `check law` checks only the format: the schema and, under 0.1.0-beta.2, the rules of core 10.5. It doesn't open the documents the rows cite, or compare their spans and fingerprints. A row with a span outside its document, or with a wrong fingerprint, can pass.
+- A `reference_span` may leave out its fingerprint. In a reference without a resolution, `check law` then checks only that the span lies within the source's document, not that it holds the right text. The success line doesn't say so: its "re-hashed" is about the citation, not about `reference_span`.
 
 ## [0.1.0] - 2026-12-11
 
