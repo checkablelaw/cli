@@ -22,7 +22,7 @@ jobs:
     # Room for five retries that each wait 15 minutes, and a last one that also runs.
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: .github/retry.sh "$RUN"
         env:
           GH_TOKEN: ${{ github.token }}
