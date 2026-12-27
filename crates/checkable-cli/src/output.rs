@@ -1,6 +1,6 @@
 use checkable_seal::{Value, write};
 use checkable_vlrs::{Report, Status};
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 
 /// Why check could not run: a wrong command line, or a file it could not read.
@@ -85,6 +85,14 @@ impl Outcome {
                 if let Some(pin) = &report.source {
                     writeln!(out, "source: {pin}")?;
                 }
+                let terminal = io::stdout().is_terminal();
+                let display = |s: &str| {
+                    if terminal {
+                        crate::terminal::literal(s)
+                    } else {
+                        s.to_owned()
+                    }
+                };
                 for line in &report.lines {
                     let status = match line.status {
                         Status::Note => "",
@@ -92,9 +100,9 @@ impl Outcome {
                         Status::Skip => "skip ",
                         Status::Fail => "FAIL ",
                     };
-                    writeln!(out, "{status}{}", line.label)?;
+                    writeln!(out, "{status}{}", display(&line.label))?;
                     for problem in &line.problems {
-                        writeln!(out, "    {problem}")?;
+                        writeln!(out, "    {}", display(problem))?;
                     }
                 }
                 for check in &report.checks {

@@ -4,6 +4,18 @@ use checkable_vlrs::{Report, Status, Verdict};
 use std::fmt::Write;
 use std::io::{IsTerminal, stdout};
 
+pub fn literal(value: &str) -> String {
+    let mut result = String::new();
+    for c in value.chars() {
+        if c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+            result.extend(c.escape_default());
+        } else {
+            result.push(c);
+        }
+    }
+    result
+}
+
 #[derive(Debug)]
 pub(crate) struct Screen {
     pub width: usize,
@@ -12,15 +24,51 @@ pub(crate) struct Screen {
 
 impl Screen {
     pub fn detect(args: &Args) -> Option<Self> {
-        if args.raw || args.json || !stdout().is_terminal() || std::env::var("TERM").as_deref() == Ok("dumb") {
+        Self::for_stream(args, false)
+    }
+
+    pub fn for_stream(args: &Args, error: bool) -> Option<Self> {
+        let stderr = std::io::stderr();
+        let terminal = if error {
+            stderr.is_terminal()
+        } else {
+            stdout().is_terminal()
+        };
+        if args.raw || args.json || !terminal || std::env::var("TERM").as_deref() == Ok("dumb") {
             return None;
         }
+        let size = if error {
+            terminal_size::terminal_size_of(stderr)
+        } else {
+            terminal_size::terminal_size_of(stdout())
+        };
         Some(Self {
-            width: terminal_size::terminal_size_of(stdout())
-                .map_or(80, |(w, _)| usize::from(w.0))
-                .clamp(20, 88),
+            width: size.map_or(80, |(w, _)| usize::from(w.0)).clamp(20, 88),
             color: std::env::var_os("NO_COLOR").is_none_or(|s| s.is_empty()),
         })
+    }
+
+    pub fn welcome(&self, start: bool) -> String {
+        let name = self.style("1", "Checkable Law");
+        let version = format!("check {}", env!("CARGO_PKG_VERSION"));
+        let separator = if self.width >= 26 { "  " } else { "\n" };
+        let mut out = format!("{name}{separator}{version}\n");
+        if start {
+            out.push('\n');
+            for (command, action) in [
+                ("check docs first-check", "Try a real citation"),
+                ("check source --help", "Test or build a Source"),
+                ("check docs", "Browse offline guides"),
+                ("check --help", "See all commands"),
+            ] {
+                if self.width >= 47 {
+                    let _ = writeln!(out, "{}{}", self.style("36", &format!("{command:<25}")), action);
+                } else {
+                    let _ = writeln!(out, "{}\n{}", self.style("36", command), self.wrap("  ", action));
+                }
+            }
+        }
+        out
     }
 
     pub fn style(&self, sgr: &str, text: &str) -> String {
@@ -45,17 +93,18 @@ impl Screen {
         let (tone, title) = match code {
             1 if report.checks.iter().any(|c| c.verdict == Verdict::Contradicted) => ("1;31", "Contradiction found"),
             1 => ("1;31", "Could not verify"),
-            _ if report.skips() != 0 => ("1;33", "Insufficient evidence"),
+            3 => ("1;33", "Insufficient evidence"),
+            _ if report.skips() != 0 => ("1;33", "Passed with caveats"),
             _ => ("1;32", "Checks passed"),
         };
         let mut out = format!("{}  {}\n", self.style("1", "Citation"), self.style(tone, title));
         for line in &report.lines {
             if line.status != Status::Ok {
-                let _ = writeln!(out, "{}", self.wrap("  ", &line.label));
+                let _ = writeln!(out, "{}", self.wrap("  ", &literal(&line.label)));
                 for problem in &line.problems {
                     // The recovery below explains when a download is safe.
                     let problem = problem.strip_suffix(crate::cache::FETCH_HINT).unwrap_or(problem);
-                    let _ = writeln!(out, "{}", self.wrap("  ", problem));
+                    let _ = writeln!(out, "{}", self.wrap("  ", &literal(problem)));
                 }
             }
         }
@@ -111,7 +160,7 @@ impl Screen {
                     "paragraph_count_differs" => "Paragraph count differs",
                     "document_digest_matches" | "passage_digest_matches" => "Fingerprint matches",
                     "document_digest_differs" | "passage_digest_differs" => "Fingerprint differs",
-                    "bounds_only_no_passage_digest" => "Bounds checked, no passage fingerprint supplied",
+                    "bounds_only_no_passage_digest" => "No fingerprint. Passage identity unverified",
                     "numbered_paragraphs_match" => "Numbered paragraphs match",
                     "number_or_text_differs" => "Paragraph number or wording differs",
                     other => &other.replace('_', " "),
@@ -155,6 +204,40 @@ impl Screen {
 mod tests {
     use super::*;
     use checkable_vlrs::Check;
+
+    #[test]
+    fn a_pass_without_a_passage_digest_keeps_its_caveat() {
+        let mut report = Report::default();
+        report.checks.push(Check {
+            group: "integrity",
+            claim: "passage",
+            verdict: Verdict::Insufficient,
+            reason: "bounds_only_no_passage_digest",
+        });
+        let screen = Screen {
+            width: 88,
+            color: false,
+        };
+        let Outcome::Printed { out, code, .. } = screen.citation(&report, &Value::Null, None) else {
+            panic!()
+        };
+        assert_eq!(code, 0);
+        assert!(out.contains("Passed") && out.contains("?  Passage"));
+    }
+
+    #[test]
+    fn report_data_cannot_control_the_terminal() {
+        let mut report = Report::default();
+        report.report("citation", vec!["URL contains \x1b[2J\r\ntext".into()]);
+        let screen = Screen {
+            width: 88,
+            color: false,
+        };
+        let Outcome::Printed { out, .. } = screen.citation(&report, &Value::Null, None) else {
+            panic!()
+        };
+        assert!(!out.contains(['\x1b', '\r']) && !out.contains("\ntext"));
+    }
 
     #[test]
     fn unresolved_date_stays_visible_without_colour() {

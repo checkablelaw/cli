@@ -2,6 +2,7 @@ use super::{Answer, Package, Scratch, Stop, invoke};
 use crate::docs;
 use crate::mcp::object;
 use crate::output::{Outcome, Usage};
+use crate::terminal::{Screen, literal};
 use checkable_seal::{Fingerprint, Value, parse, write};
 use miette::{GraphicalReportHandler, GraphicalTheme, NamedSource, SourceSpan};
 use std::ffi::OsStr;
@@ -143,6 +144,79 @@ impl Issue {
             );
         }
         value
+    }
+
+    fn show(&self, screen: &Screen, args: &crate::Args, warning: bool) -> String {
+        let local_lock = self.reason == "missing_lock" && self.path.as_deref() == Some(Path::new(super::LOCK));
+        let wrong_folder = local_lock && matches!(Path::new("Source.toml").try_exists(), Ok(false));
+        let (_, _, mut anchor) = self.advice();
+        let mut help = self.help(args.cache.as_deref());
+        let title = match self.reason.as_str() {
+            "missing_lock" if wrong_folder => {
+                anchor = "starting-from-the-template";
+                help = "Run this command from the folder that contains Source.toml and Source.lock.".into();
+                "No Source in this folder"
+            }
+            "missing_lock" if local_lock => {
+                help = "Restore Source.lock from a trusted copy of this revision. For a new Source, use the matching trusted release. If you cannot verify it, stop.".into();
+                "Source.lock is missing"
+            }
+            "missing_lock" => "Release lock is missing",
+            "missing_file" => "Input file is missing",
+            "cached_core_mismatch" => "Cached core has changed",
+            "core_not_installed" => "Source core is not installed",
+            "output_not_empty" => "Output folder is not empty",
+            "own_digest_mismatch" | "publisher_digest_mismatch" => "Input fingerprint differs",
+            "edition_not_read" => "Edition not read",
+            _ if warning => "Source warning",
+            _ => "Source check stopped",
+        };
+        let mut result = String::new();
+        let heading = screen.style(if warning { "1;33" } else { "1;31" }, title);
+        let fields: Vec<_> = self.message.split('\t').collect();
+        if let ["edition not read", edition, _, detail, cause, effect] = fields.as_slice() {
+            let _ = writeln!(
+                result,
+                "{heading}: {}\n{}\n{}",
+                literal(edition),
+                screen.wrap("  ", &literal(&format!("{detail} ({})", cause.replace('_', " ")))),
+                screen.wrap("  ", &literal(effect))
+            );
+        } else {
+            let _ = writeln!(result, "{heading}");
+            if !matches!(
+                self.reason.as_str(),
+                "missing_lock" | "missing_file" | "output_not_empty"
+            ) {
+                for line in self.message.lines() {
+                    let _ = writeln!(result, "{}", literal(line));
+                }
+            }
+        }
+        if !local_lock && let Some(path) = &self.path {
+            let _ = writeln!(result, "{}", literal(&path.to_string_lossy()));
+        }
+        if let Some(declaration) = &self.declaration {
+            let _ = writeln!(
+                result,
+                "{}:{}:{}",
+                literal(&declaration.file.to_string_lossy()),
+                declaration.line,
+                declaration.column
+            );
+        }
+        result.push('\n');
+        for line in help.lines() {
+            let line = if line.starts_with("check ") {
+                screen.style("36", line)
+            } else {
+                screen.wrap("", line)
+            };
+            let _ = writeln!(result, "{line}");
+        }
+        let guide = format!("check docs {}#{anchor}", docs::topic(anchor));
+        let _ = writeln!(result, "\n{}", screen.style("36", &guide));
+        result
     }
 
     pub(crate) fn render(&self, warning: bool, source: Option<&crate::Args>) -> String {
@@ -406,6 +480,7 @@ impl Diagnostics {
                 (2, text)
             }
         };
+        let screen = Screen::for_stream(args, code != 0);
         let mut err = String::new();
         let terminal = |errors: &[Issue]| {
             text.split_inclusive('\n')
@@ -426,13 +501,27 @@ impl Diagnostics {
                                 })
                         })
                 })
+                .map(|line| {
+                    if screen.is_none() {
+                        return line.to_owned();
+                    }
+                    let clean = line
+                        .trim_end_matches('\n')
+                        .split('\t')
+                        .map(literal)
+                        .collect::<Vec<_>>()
+                        .join("\t");
+                    clean + "\n"
+                })
                 .collect::<String>()
         };
         if code != 0 {
             self.packages.clear();
             if self.errors.is_empty() {
                 self.errors.push(Issue::new("source_error", None, text.clone()));
-                err = if std::io::stderr().is_terminal() {
+                err = if let Some(screen) = &screen {
+                    self.errors[0].show(screen, args, false)
+                } else if std::io::stderr().is_terminal() {
                     self.errors[0].render(false, Some(args))
                 } else if code == 2 {
                     format!("check: {text}\n")
@@ -451,7 +540,12 @@ impl Diagnostics {
                         .iter()
                         .any(|other| other.path == issue.path && other.advice() == issue.advice())
                     {
-                        err += &issue.render(false, Some(args));
+                        err += &match &screen {
+                            Some(screen) => issue.show(screen, args, false),
+                            None => issue.render(false, Some(args)),
+                        };
+                    } else if screen.is_some() {
+                        err.push_str("Both recorded fingerprints differ.\n");
                     } else {
                         let _ = writeln!(err, "Also: {}", issue.reason);
                     }
@@ -490,6 +584,51 @@ impl Diagnostics {
             write(&value) + "\n"
         } else {
             let mut out = if code == 0 { terminal(&[]) } else { String::new() };
+            if let Some(screen) = &screen
+                && code == 0
+                && matches!(check, "test" | "build")
+            {
+                let mut shown = String::new();
+                let status = if self.warnings.is_empty() {
+                    screen.style("1;32", "Passed")
+                } else {
+                    screen.style("1;33", "Passed with warnings")
+                };
+                let _ = writeln!(shown, "{}  {status}", screen.style("1", &format!("Source {check}")));
+                for line in out.lines() {
+                    let fields: Vec<_> = line.split('\t').collect();
+                    match fields.as_slice() {
+                        ["ok", path, details @ ..] => {
+                            let mark = if details.contains(&"not read") {
+                                screen.style("1;33", "?")
+                            } else {
+                                screen.style("32", "✓")
+                            };
+                            let _ = writeln!(shown, "\n{mark} {path}\n{}", screen.wrap("  ", &details.join(" · ")));
+                        }
+                        ["status", edition, detail] => {
+                            let _ = writeln!(
+                                shown,
+                                "\n{}\n{}",
+                                screen.style("1", edition),
+                                screen.wrap("  ", &detail.replace('_', " "))
+                            );
+                        }
+                        [label, rest @ ..] if !rest.is_empty() => {
+                            let _ = writeln!(
+                                shown,
+                                "\n{}\n{}",
+                                screen.style("1;33", &label.replace('_', " ")),
+                                screen.wrap("  ", &rest.join(": "))
+                            );
+                        }
+                        _ => {
+                            let _ = writeln!(shown, "\n{line}");
+                        }
+                    }
+                }
+                out = shown;
+            }
             let interactive = if code == 0 {
                 std::io::stdout().is_terminal()
             } else {
@@ -497,8 +636,13 @@ impl Diagnostics {
             };
             let stream = if code == 0 { &mut out } else { &mut err };
             for warning in self.warnings {
-                if warning.reason == "edition_not_read" || !stream.contains(&warning.message) {
-                    *stream += &warning.render(true, interactive.then_some(args));
+                if warning.reason == "edition_not_read" || !text.contains(&warning.message) {
+                    if let Some(screen) = &screen {
+                        stream.push('\n');
+                        *stream += &warning.show(screen, args, true);
+                    } else {
+                        *stream += &warning.render(true, interactive.then_some(args));
+                    }
                 }
             }
             out

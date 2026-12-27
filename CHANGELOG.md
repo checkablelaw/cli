@@ -2,6 +2,10 @@
 
 ## [0.4.0] (unreleased)
 
+**Changed**
+- In a terminal, `check` shows common starting points and `check --help` gives the full reference. `check docs` renders Markdown, `check law` groups single-citation results, and Source checks show recovery steps. Use `--raw` with `docs` or `law` for the original text. Piping output omits terminal styling.
+- `check source install --from` refuses to overwrite a changed cached core (`cached_core_mismatch`, exit 1). Use a fresh cache. Concurrent installs accept an existing file only after verifying its fingerprint.
+
 **Added**
 - For one citation, `check law --json` distinguishes a missing cache entry, a download with different bytes and different bytes stored under the cited fingerprint. The diagnosis explains what to do without changing either integrity verdict.
 - `check source test` and `build` distinguish a missing lock, a changed input and a busy destination. `--json` gives separate diagnostics and warnings, recovery steps and guide references. A successful build reports the pin of each package.
