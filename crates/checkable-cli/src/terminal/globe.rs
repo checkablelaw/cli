@@ -1,13 +1,14 @@
 use super::Screen;
 use crate::output::Outcome;
 use flate2::read::ZlibDecoder;
-use rustix::termios::{OptionalActions, SpecialCodeIndex, Termios, tcgetattr, tcgetwinsize, tcsetattr};
-use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+use rustix::process::getpgrp;
+use rustix::termios::{OptionalActions, SpecialCodeIndex, Termios, tcgetattr, tcgetpgrp, tcgetwinsize, tcsetattr};
+use signal_hook::consts::{SIGCONT, SIGHUP, SIGINT, SIGQUIT, SIGTERM};
 use std::fmt::Write as _;
 use std::io::{self, IsTerminal, Read, Write};
 use std::sync::{
     Arc,
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use std::time::{Duration, Instant};
 
@@ -115,6 +116,7 @@ fn next(frame: usize, stopping: bool) -> Option<usize> {
 struct Session {
     original: Termios,
     signal: Arc<AtomicUsize>,
+    resumed: Arc<AtomicBool>,
 }
 
 impl Session {
@@ -122,22 +124,36 @@ impl Session {
         let original = tcgetattr(io::stdin())?;
         let signal = Arc::new(AtomicUsize::new(0));
         // Only the animation installs handlers, before touching the terminal. The main loop does all I/O.
-        for sig in [SIGINT, SIGTERM, SIGHUP] {
+        for sig in [SIGINT, SIGTERM, SIGHUP, SIGQUIT] {
             signal_hook::flag::register_usize(sig, signal.clone(), sig as usize)?;
         }
-        let mut raw = original.clone();
+        let resumed = Arc::new(AtomicBool::new(false));
+        signal_hook::flag::register(SIGCONT, resumed.clone())?;
+        let session = Self {
+            original,
+            signal,
+            resumed,
+        };
+        session.enable_input()?;
+        Ok(session)
+    }
+
+    fn enable_input(&self) -> io::Result<()> {
+        let mut raw = self.original.clone();
         raw.make_raw();
         // Sample input once per frame. Never wait for a byte on a disconnected terminal.
         raw.special_codes[SpecialCodeIndex::VMIN] = 0;
         raw.special_codes[SpecialCodeIndex::VTIME] = 0;
         tcsetattr(io::stdin(), OptionalActions::Now, &raw)?;
-        Ok(Self { original, signal })
+        Ok(())
     }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = tcsetattr(io::stdin(), OptionalActions::Now, &self.original);
+        if tcgetpgrp(io::stdin()) == Ok(getpgrp()) {
+            let _ = tcsetattr(io::stdin(), OptionalActions::Now, &self.original);
+        }
         let mut out = io::stdout().lock();
         if out.is_terminal() {
             let _ = write!(out, "\x1b[0m\r\x1b[K\x1b[?25h");
@@ -165,8 +181,9 @@ pub(super) fn show(screen: &Screen, start: bool, plain: String, help: &str) -> O
     let Ok(reel) = Reel::load(wide, false) else {
         return Outcome::Text(plain);
     };
+    // A background group can have a real tty, but changing its mode can stop the job with SIGTTOU.
     if start
-        && io::stdin().is_terminal()
+        && tcgetpgrp(io::stdin()) == Ok(getpgrp())
         && let Ok(session) = Session::start()
     {
         return match session.play(reel, wide, help.to_owned()) {
@@ -220,6 +237,13 @@ impl Session {
             out.flush()?;
             deadline = (deadline + Duration::from_secs_f64(1.0 / 24.0)).max(Instant::now());
             std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            if self.resumed.swap(false, Ordering::Relaxed) {
+                if tcgetpgrp(io::stdin()) != Ok(getpgrp()) {
+                    return Ok(Outcome::Text(String::new()));
+                }
+                // The shell may have restored canonical input while the job was suspended.
+                self.enable_input()?;
+            }
             let mut input = [0; 4096];
             let n = rustix::io::read(io::stdin(), &mut input[..])?;
             if n == 0 && !io::stdin().is_terminal() {

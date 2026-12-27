@@ -10,18 +10,48 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 #[test]
-fn closing_the_terminal_stops_the_animation_without_a_controlling_tty() {
+fn closing_the_terminal_stops_the_animation() {
     exercise(None);
 }
 
 #[test]
 fn external_signals_restore_the_cursor_and_line_input() {
-    for signal in [Signal::TERM, Signal::HUP, Signal::INT] {
+    for signal in [Signal::TERM, Signal::HUP, Signal::INT, Signal::QUIT] {
         exercise(Some(signal));
     }
 }
 
-fn exercise(signal: Option<Signal>) {
+#[test]
+fn a_script_can_run_check_in_a_background_process_group() {
+    let (mut master, tty) = terminal();
+    let mut child = Command::new("setsid")
+        .args([
+            "--ctty",
+            "sh",
+            "-c",
+            "timeout -k 1 1 \"$1\"; exit $?",
+            "sh",
+            env!("CARGO_BIN_EXE_check"),
+        ])
+        .env_remove("CI")
+        .env_remove("NO_COLOR")
+        .env("TERM", "xterm-256color")
+        .stdin(tty.try_clone().unwrap())
+        .stdout(tty)
+        .spawn()
+        .unwrap();
+    let mut data = Vec::new();
+    let mut buf = [0; 8192];
+    while let Ok(n @ 1..) = master.read(&mut buf) {
+        data.extend_from_slice(&buf[..n]);
+    }
+    assert!(child.wait().unwrap().success());
+    let text = String::from_utf8(data).unwrap();
+    assert!(text.contains("check docs first-check"));
+    assert!(!text.contains("\x1b[?25l"));
+}
+
+fn terminal() -> (File, File) {
     let flags = OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC;
     let master = File::from(openpt(flags).unwrap());
     unlockpt(&master).unwrap();
@@ -36,9 +66,15 @@ fn exercise(signal: Option<Signal>) {
         },
     )
     .unwrap();
+    (master, tty)
+}
+
+fn exercise(signal: Option<Signal>) {
+    let (master, tty) = terminal();
     fcntl_setfl(&master, OFlags::NONBLOCK).unwrap();
     let before = tcgetattr(&tty).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_check"))
+    let mut child = Command::new("setsid")
+        .args(["--ctty", env!("CARGO_BIN_EXE_check")])
         .env_remove("CI")
         .env_remove("NO_COLOR")
         .env("TERM", "xterm-256color")
