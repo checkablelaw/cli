@@ -88,6 +88,7 @@ dependencies = [
  "checkable-validity",
  "checkable-vcrs",
  "checkable-vlrs",
+ "roxmltree",
  "serde",
  "toml",
  "ureq",

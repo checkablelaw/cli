@@ -11,7 +11,14 @@ pub fn run(path: &str, args: &Args) -> Result<Outcome, Usage> {
     let path = Path::new(path);
     if let Some(dir) = &args.source {
         let bytes = std::fs::read(path).map_err(|e| Usage(format!("{}: {e}", path.display())))?;
-        let result = checkable_validity::compare(dir, args.pin.as_deref(), &bytes).map_err(Usage)?;
+        let mut result = checkable_validity::compare(dir, args.pin.as_deref(), &bytes).map_err(Usage)?;
+        if let Some(file) = &args.text {
+            let text = std::fs::read_to_string(file).map_err(|e| Usage(format!("{}: {e}", file.display())))?;
+            result
+                .report
+                .checks
+                .push(crate::fidelity::compare(result.passage.as_deref(), &text));
+        }
         return Ok(Outcome::checked("a citation".into(), result.report, None));
     }
     if path.is_dir() {

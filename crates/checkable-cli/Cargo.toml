@@ -24,6 +24,7 @@ checkable-seal = { path = "../checkable-seal" }
 checkable-vcrs = { path = "../checkable-vcrs" }
 checkable-vlrs = { path = "../checkable-vlrs" }
 checkable-validity = { path = "../checkable-validity" }
+roxmltree = "0.21"
 serde = { version = "1", default-features = false, features = ["std", "derive"] }
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 ureq = { version = "3", optional = true }

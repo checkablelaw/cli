@@ -1,4 +1,5 @@
 mod cache;
+mod fidelity;
 mod finding;
 mod law;
 mod mcp;
@@ -58,6 +59,7 @@ Options:
   --json             print one JSON object for machines
   --source <dir>     compare a single citation with a built Source package, offline
   --pin <sha256:...> require this fingerprint of source.json with --source
+  --text <file>      compare numbered plain text with a whole BWB article from --source (bwb-lids-v1)
   --fetch            fetch the publisher's bytes that the cache lacks, at most 2 requests a second
   --cache <dir>      the publisher's bytes on disk (default: a standard's checker/cache, else
                      $XDG_CACHE_HOME/checkable or ~/.cache/checkable); check source keeps its cores in
@@ -88,6 +90,7 @@ pub struct Args {
     pub package: Option<PathBuf>,
     pub source: Option<PathBuf>,
     pub pin: Option<String>,
+    pub text: Option<PathBuf>,
     pub words: Vec<String>,
 }
 
@@ -114,6 +117,7 @@ fn parse(raw: impl Iterator<Item = OsString>) -> Result<Args, Usage> {
             "--from" => args.from = Some(path("--from")?),
             "--package" => args.package = Some(path("--package")?),
             "--source" => args.source = Some(path("--source")?),
+            "--text" => args.text = Some(raw.next().ok_or_else(|| Usage("--text needs a file".into()))?.into()),
             "--pin" => args.pin = Some(raw.next().ok_or_else(|| Usage("--pin needs a fingerprint".into()))?),
             flag if register::takes(flag) || finding::takes(flag) => args.words.push(word),
             flag if flag.starts_with("--") && !matches!(flag, "--help" | "--version" | "--supports") => {
@@ -162,6 +166,9 @@ fn run(args: &Args) -> Result<Outcome, Usage> {
         if given.is_some() && words.first() != Some(&"source") {
             return Err(Usage(format!("unknown option {option}")));
         }
+    }
+    if args.text.is_some() && args.source.is_none() {
+        return Err(Usage("--text needs --source".into()));
     }
     if args.pin.is_some() && args.source.is_none() {
         return Err(Usage("--pin needs --source".into()));
