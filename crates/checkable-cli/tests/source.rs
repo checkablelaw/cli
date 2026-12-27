@@ -193,7 +193,10 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 #[test]
 fn an_installed_core_tests_and_builds_without_its_release() {
     let desk = Desk::new("offline");
-    assert!(desk.stops(2, &["test"]).contains("run check source install"));
+    assert!(
+        desk.stops(2, &["test"])
+            .contains("check source install --from ../release")
+    );
     desk.install();
     fs::remove_dir_all(desk.root.join("source-core-1.0.0")).unwrap();
     assert!(desk.passes(&["install"]).contains("already installed"));
@@ -212,6 +215,28 @@ fn an_installed_core_tests_and_builds_without_its_release() {
 
     fs::write(desk.source.join("facts.json"), "broken").unwrap();
     assert_eq!(desk.stops(1, &["test"]), "facts.json is broken\n");
+}
+
+#[test]
+fn recovery_preserves_the_cache_argument_and_missing_input_path() {
+    let desk = Desk::new("recovery");
+    let args = ["test", "--cache", "../Ada's cache"];
+    let command = r"check source install --from ../release --cache '../Ada'\''s cache'";
+    assert!(desk.stops(2, &args).lines().any(|s| s.trim() == command));
+    let core = CORE.replace(
+        "echo \"ok facts.json\"",
+        "printf 'missing_file\\tinputs/a file.xml\\n'; exit 1",
+    );
+    let release = desk.release("1.0.0", &core);
+    fs::copy(release.join("Source.lock"), desk.source.join("Source.lock")).unwrap();
+    desk.install();
+    let raw = desk.check(&["test", "--json"]);
+    let report = checkable_seal::parse(&raw.stdout).unwrap();
+    let issue = &report.get("diagnostics").unwrap().as_array().unwrap()[0];
+    assert_eq!(issue.get("path").unwrap().as_str(), Some("inputs/a file.xml"));
+    assert_eq!(issue.get("reason").unwrap().as_str(), Some("missing_file"));
+    let shown = desk.stops(1, &["test"]);
+    assert!(shown.contains("inputs/a file.xml") && shown.contains(issue.get("help").unwrap().as_str().unwrap()));
 }
 
 #[test]
@@ -235,8 +260,11 @@ fn a_core_with_other_bytes_than_the_lock_names_is_never_installed_or_run() {
         assert!(desk.stops(1, args).contains("its bytes changed"), "{args:?}");
     }
     assert!(!desk.source.join("ran").exists());
-    desk.install();
-    desk.passes(&["test"]);
+    let advice = desk.stops(1, &["install", "--from", "../source-core-1.0.0"]);
+    assert!(advice.contains("fresh cache") && !advice.contains("Run check source install"));
+    assert_eq!(fs::read(&cached).unwrap(), b"#!/bin/sh\ntouch ran\n");
+    desk.passes(&["install", "--from", "../source-core-1.0.0", "--cache", "../clean"]);
+    desk.passes(&["test", "--cache", "../clean"]);
 
     let lock_path = desk.source.join("Source.lock");
     fs::write(&lock_path, lock("1.0.0", &platform(), &"0".repeat(64))).unwrap();

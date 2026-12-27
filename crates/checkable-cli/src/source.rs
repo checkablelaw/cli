@@ -86,6 +86,7 @@ impl Package {
 #[derive(Debug)]
 enum Stop {
     Failed(String),
+    Rejected(Issue),
     Usage(Usage),
     Unavailable(Issue),
 }
@@ -98,6 +99,12 @@ impl From<Usage> for Stop {
 
 /// A core's answer: what it printed, or why it refused the Source.
 type Answer = Result<String, String>;
+
+fn cache_flag(cache: Option<&Path>) -> Option<String> {
+    let Some(path) = cache else { return Some(String::new()) };
+    let path = path.to_str().filter(|p| !p.contains(char::is_control))?;
+    Some(format!(" --cache '{}'", path.replace('\'', "'\\''")))
+}
 
 pub fn run(words: &[&str], args: &Args) -> Result<Outcome, Usage> {
     let cores = args
@@ -121,10 +128,15 @@ pub fn run(words: &[&str], args: &Args) -> Result<Outcome, Usage> {
     let done = match words {
         ["install"] => install(&cores, from),
         ["update"] => match from {
-            Some(release) => update(&cores, release),
-            None => Err(Stop::Usage(Usage(format!(
-                "check downloads no core: unpack a trusted release from {RELEASES}.\n\
-                 To change the lock to the release in ../release, run:\ncheck source update --from ../release"
+            Some(release) => update(&cores, release, args.cache.as_deref()),
+            None => Err(Stop::Usage(Usage(cache_flag(args.cache.as_deref()).map_or_else(
+                || "Specify a trusted release with --from and reuse your cache.".into(),
+                |flag| {
+                    format!(
+                        "check downloads no core: unpack a trusted release from {RELEASES}.\n\
+                 To change the lock to the release in ../release, run:\ncheck source update --from ../release{flag}"
+                    )
+                },
             )))),
         },
         ["test"] => test(&cores, only, &mut report),
@@ -136,7 +148,7 @@ pub fn run(words: &[&str], args: &Args) -> Result<Outcome, Usage> {
         ["lock", "-"] => lock(true),
         _ => return Err(crate::commands::invalid(&[&["source"][..], words].concat())),
     };
-    Ok(report.finish(words[0], done, args.json))
+    Ok(report.finish(words[0], done, args))
 }
 
 fn install(cores: &Path, from: Option<&Path>) -> Result<String, Stop> {
@@ -324,7 +336,7 @@ fn package_in(
 
 /// Changes `Source.lock` only as its last step, so that whatever goes wrong before it leaves the Source on the core
 /// it had.
-fn update(cores: &Path, release: &Path) -> Result<String, Stop> {
+fn update(cores: &Path, release: &Path, cache: Option<&Path>) -> Result<String, Stop> {
     let old = Lock::read(Path::new(LOCK))?;
     let path = release.join(LOCK);
     let bytes = read_lock(&path)?;
@@ -366,12 +378,16 @@ fn update(cores: &Path, release: &Path) -> Result<String, Stop> {
             let _ = fs::remove_file(&part);
             Usage(format!("{LOCK}: {e}; it still pins {}", old.name()))
         })?;
+    let retry = cache_flag(cache).map_or_else(
+        || "Reuse your cache for install and test.".into(),
+        |flag| format!("check source install{flag}, then check source test{flag}"),
+    );
     Ok(format!(
         "{LOCK}: {} is now {}\n{difference}\
          This update changed only {LOCK}. Commit it together with every file you change for the new core: one git \
          revert then takes all of it back\n\
          To go back before you commit: git stash push -u {LOCK} <those files>, which keeps your changes in the stash\n\
-         After either: check source install, then check source test\n",
+         After either: {retry}\n",
         old.name(),
         new.name()
     ))
@@ -689,11 +705,16 @@ impl Lock {
     }
 
     /// Whether `path` holds the very bytes the lock names.
-    fn verified(&self, path: &Path) -> Result<bool, Usage> {
+    fn verified(&self, path: &Path) -> Result<bool, Stop> {
         match fs::read(path) {
-            Ok(bytes) => Ok(Fingerprint::of(&bytes).hex() == self.digest()?),
+            Ok(bytes) if Fingerprint::of(&bytes).hex() == self.digest()? => Ok(true),
+            Ok(_) => Err(Stop::Rejected(Issue::new(
+                "cached_core_mismatch",
+                Some(path.into()),
+                format!("Cannot use {}: its bytes changed.", self.name()),
+            ))),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(Usage(format!("{}: {e}", path.display()))),
+            Err(e) => Err(Usage(format!("{}: {e}", path.display())).into()),
         }
     }
 
@@ -703,17 +724,10 @@ impl Lock {
         if self.verified(&path)? {
             return Ok(std::path::absolute(&path).map_err(|e| Usage(format!("{}: {e}", path.display())))?);
         }
-        if path.exists() {
-            return Err(Stop::Failed(format!(
-                "{} isn't the {} that {LOCK} names: its bytes changed. Run check source install\n",
-                path.display(),
-                self.name()
-            )));
-        }
         Err(Stop::Unavailable(Issue::new(
             "core_not_installed",
             Some(path),
-            format!("{} isn't installed here: run check source install", self.name()),
+            format!("{} isn't installed here.", self.name()),
         )))
     }
 
@@ -734,11 +748,13 @@ impl Lock {
         path.parent()
             .map_or(Ok(()), fs::create_dir_all)
             .and_then(|()| write_program(&part, &bytes))
-            .and_then(|()| fs::rename(&part, path))
+            // Never replace a file that appeared after verification.
+            .and_then(|()| fs::hard_link(&part, path))
             .map_err(|e| {
                 let _ = fs::remove_file(&part);
                 Usage(format!("{}: {e}", path.display()))
             })?;
+        let _ = fs::remove_file(&part);
         Ok(())
     }
 }
@@ -760,7 +776,7 @@ fn remove_left_parts(cores: &Path) {
 
 fn write_program(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o755);
     options.open(path)?.write_all(bytes)

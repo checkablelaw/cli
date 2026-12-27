@@ -7,6 +7,7 @@ use miette::{GraphicalReportHandler, GraphicalTheme, NamedSource, SourceSpan};
 use std::ffi::OsStr;
 use std::fmt::Write;
 use std::fs;
+use std::io::IsTerminal;
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -54,7 +55,7 @@ impl Issue {
                 "Keep the cached file for inspection. Check a trusted original in a separate cache or stop.",
                 "fetching-the-publishers-file",
             ),
-            "own_digest_mismatch" | "publisher_digest_mismatch" => (
+            "own_digest_mismatch" | "publisher_digest_mismatch" | "missing_file" => (
                 "restore_trusted_copy_or_stop",
                 "Restore the original file from a trusted copy or stop. Do not change the digests. Then run:\ncheck source test",
                 "recovering-from-a-failed-installation",
@@ -63,6 +64,11 @@ impl Issue {
                 "restore_trusted_lock_or_stop",
                 "Copy the matching Source.lock unchanged from a trusted release. If you cannot verify the release, stop.",
                 "installing-the-core",
+            ),
+            "cached_core_mismatch" => (
+                "preserve_core_and_use_fresh_cache",
+                "Keep the file for inspection. Use a fresh cache for install, test and build.\nIf ../release matches the trusted lock and ../fresh-cache is unused, run:\ncheck source install --from ../release --cache ../fresh-cache\ncheck source test --cache ../fresh-cache",
+                "recovering-from-a-failed-installation",
             ),
             "core_not_installed" => (
                 "install_pinned_core",
@@ -95,8 +101,23 @@ impl Issue {
         }
     }
 
-    pub(crate) fn json(&self, check: &str) -> Value {
-        let (action, help, anchor) = self.advice();
+    fn help(&self, cache: Option<&Path>) -> String {
+        let (action, advice, _) = self.advice();
+        let mut help = advice.to_owned();
+        if matches!(
+            action,
+            "install_pinned_core" | "restore_trusted_copy_or_stop" | "choose_empty_directory"
+        ) {
+            let Some(flag) = super::cache_flag(cache) else {
+                return "Stop. The cache path cannot be shown safely as a shell argument.".into();
+            };
+            help.push_str(&flag);
+        }
+        help
+    }
+
+    pub(crate) fn json(&self, check: &str, cache: Option<&Path>) -> Value {
+        let (action, _, anchor) = self.advice();
         let mut value = object(vec![
             ("reason", Value::str(&self.reason)),
             ("check", Value::str(check)),
@@ -108,7 +129,7 @@ impl Issue {
             ),
             ("message", Value::str(&self.message)),
             ("recovery", Value::str(action)),
-            ("help", Value::str(help)),
+            ("help", Value::String(self.help(cache))),
             ("guide", docs::guide(anchor)),
         ]);
         if let Some(Declaration { file, line, column, .. }) = self.declaration.as_deref() {
@@ -124,8 +145,32 @@ impl Issue {
         value
     }
 
-    pub(crate) fn render(&self, warning: bool) -> String {
-        let (_, help, anchor) = self.advice();
+    pub(crate) fn render(&self, warning: bool, source: Option<&crate::Args>) -> String {
+        let (_, _, anchor) = self.advice();
+        let help = self.help(source.and_then(|args| args.cache.as_deref()));
+        if source.is_some() && self.declaration.is_none() {
+            let mut result = String::new();
+            let fields: Vec<_> = self.message.split('\t').collect();
+            match fields.as_slice() {
+                ["edition not read", edition, _, detail, cause, effect] => {
+                    let _ = writeln!(
+                        result,
+                        "\nEdition not read: {edition}\n{detail} ({})\n{effect}",
+                        cause.replace('_', " ")
+                    );
+                }
+                _ => {
+                    let _ = writeln!(result, "{}\n{}", self.reason, self.message.trim_end());
+                }
+            }
+            if let Some(path) = &self.path
+                && !result.contains(path.to_string_lossy().as_ref())
+            {
+                let _ = writeln!(result, "{}", path.display());
+            }
+            let _ = writeln!(result, "\n{help}\ncheck docs {}#{anchor}", docs::topic(anchor));
+            return result;
+        }
         let message = match &self.path {
             Some(path) if self.declaration.is_none() && !self.message.contains(path.to_string_lossy().as_ref()) => {
                 format!("{}: {self}", path.display())
@@ -137,6 +182,7 @@ impl Issue {
             .with_help(format!("{help}\ncheck docs {}#{anchor}", docs::topic(anchor)));
         let mut result = String::new();
         let handler = GraphicalReportHandler::new_themed(GraphicalTheme::unicode_nocolor())
+            .with_wrap_lines(source.is_none())
             .with_width(96)
             .with_context_lines(0);
         if warning {
@@ -242,6 +288,13 @@ impl Diagnostics {
         message: &str,
         destination: Option<&Path>,
     ) {
+        // Some cores relay the legacy record inside a generic diagnostic.
+        let (code, path, message) = match (warning, code, path, message.strip_prefix("missing_file\t")) {
+            (false, "source_error", None, Some(file)) if !file.is_empty() && !file.contains(char::is_control) => {
+                ("missing_file", Some(file), "A required input file is missing.")
+            }
+            _ => (code, path, message),
+        };
         let local = path.map(Path::new).filter(|p| {
             !p.as_os_str().is_empty()
                 && p.components()
@@ -296,6 +349,7 @@ impl Diagnostics {
         for line in text.lines() {
             let fields: Vec<_> = line.split('\t').collect();
             match fields.as_slice() {
+                ["missing_file", _] if failed => self.add(package, false, "source_error", None, line, None),
                 [code @ ("own_digest_mismatch" | "publisher_digest_mismatch"), path] if failed => self.add(
                     package,
                     false,
@@ -328,7 +382,8 @@ impl Diagnostics {
         }
     }
 
-    pub(super) fn finish(mut self, check: &str, done: Result<String, Stop>, json: bool) -> Outcome {
+    pub(super) fn finish(mut self, check: &str, done: Result<String, Stop>, args: &crate::Args) -> Outcome {
+        let json = args.json;
         let (code, text) = match done {
             Ok(out) if matches!(check, "lock" | "manifest") => {
                 return Outcome::Printed {
@@ -339,6 +394,11 @@ impl Diagnostics {
             }
             Ok(out) => (0, out),
             Err(Stop::Failed(err)) => (1, err),
+            Err(Stop::Rejected(issue)) => {
+                let text = issue.to_string();
+                self.errors.push(issue);
+                (1, text)
+            }
             Err(Stop::Usage(Usage(err))) => (2, err),
             Err(Stop::Unavailable(issue)) => {
                 let text = issue.to_string();
@@ -372,10 +432,13 @@ impl Diagnostics {
             self.packages.clear();
             if self.errors.is_empty() {
                 self.errors.push(Issue::new("source_error", None, text.clone()));
-                err = text.clone();
-                if code == 2 {
-                    err = format!("check: {err}\n");
-                }
+                err = if std::io::stderr().is_terminal() {
+                    self.errors[0].render(false, Some(args))
+                } else if code == 2 {
+                    format!("check: {text}\n")
+                } else {
+                    text.clone()
+                };
             } else if !json {
                 if code == 1 {
                     err = terminal(&self.errors);
@@ -388,7 +451,7 @@ impl Diagnostics {
                         .iter()
                         .any(|other| other.path == issue.path && other.advice() == issue.advice())
                     {
-                        err += &issue.render(false);
+                        err += &issue.render(false, Some(args));
                     } else {
                         let _ = writeln!(err, "Also: {}", issue.reason);
                     }
@@ -403,11 +466,21 @@ impl Diagnostics {
             };
             value.set(
                 "diagnostics",
-                Value::Array(self.errors.iter().map(|i| i.json(check)).collect()),
+                Value::Array(
+                    self.errors
+                        .iter()
+                        .map(|i| i.json(check, args.cache.as_deref()))
+                        .collect(),
+                ),
             );
             value.set(
                 "warnings",
-                Value::Array(self.warnings.iter().map(|i| i.json(check)).collect()),
+                Value::Array(
+                    self.warnings
+                        .iter()
+                        .map(|i| i.json(check, args.cache.as_deref()))
+                        .collect(),
+                ),
             );
             if let [package] = self.packages.as_slice() {
                 value.set("pin", package.get("pin").unwrap().clone());
@@ -417,10 +490,15 @@ impl Diagnostics {
             write(&value) + "\n"
         } else {
             let mut out = if code == 0 { terminal(&[]) } else { String::new() };
+            let interactive = if code == 0 {
+                std::io::stdout().is_terminal()
+            } else {
+                std::io::stderr().is_terminal()
+            };
             let stream = if code == 0 { &mut out } else { &mut err };
             for warning in self.warnings {
                 if warning.reason == "edition_not_read" || !stream.contains(&warning.message) {
-                    *stream += &warning.render(true);
+                    *stream += &warning.render(true, interactive.then_some(args));
                 }
             }
             out

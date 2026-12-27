@@ -108,7 +108,7 @@ impl Outcome {
                     )?;
                 }
                 if let Some(issue) = issue {
-                    write!(out, "{}", issue.render(false))?;
+                    write!(out, "{}", issue.render(false, None))?;
                 }
                 if let Some(summary) = summary {
                     writeln!(out, "{summary}")?;
@@ -163,7 +163,10 @@ impl Outcome {
             result.set("checks", report.checks_json());
         }
         if let Outcome::Checked { issue: Some(issue), .. } = self {
-            result.set("diagnostics", Value::Array(vec![issue.json("integrity.document")]));
+            result.set(
+                "diagnostics",
+                Value::Array(vec![issue.json("integrity.document", None)]),
+            );
         }
         result
     }

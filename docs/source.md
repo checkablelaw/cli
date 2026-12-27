@@ -40,6 +40,8 @@ The name is `Source.lock`, with a capital S. On a Mac, `source.lock` usually ope
 
 `check` keeps each core under its SHA-256 in `source-core/` in its cache, and compares the bytes again before every run. The lock doesn't say who approved a core: a check in CI has to compare it with an approved list.
 
+If a cached core differs from the lock, `check` reports `cached_core_mismatch` and exits 1. Even `install --from` leaves the changed file intact. Keep it for inspection. Use a trusted release and a fresh cache, passing the same `--cache` path to `install`, `test` and `build`. For `missing_file`, use the reported path to restore the original input from a trusted copy or stop.
+
 `check source lock -` checks a lock on stdin and prints it as JSON. It needs no Source and installs and runs nothing, so you can use it on a lock from someone you don't trust. The exit code is 0 for a valid lock, 1 for one that isn't, with the reason on stderr, and 2 when `check` could not run.
 
 ## Move from source.lock
