@@ -1,3 +1,4 @@
+#[cfg(unix)]
 mod globe;
 
 use crate::{Args, output::Outcome, source::Issue};
@@ -53,11 +54,11 @@ impl Screen {
     pub fn welcome(&self, start: bool) -> Outcome {
         let help = if start { self.shortcuts() } else { String::new() };
         let plain = self.heading() + &help;
+        #[cfg(unix)]
         if self.color {
-            globe::show(self, start, plain, &help)
-        } else {
-            Outcome::Text(plain)
+            return globe::show(self, start, plain, &help);
         }
+        Outcome::Text(plain)
     }
 
     fn heading(&self) -> String {

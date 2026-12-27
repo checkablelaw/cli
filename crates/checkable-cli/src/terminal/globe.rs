@@ -1,12 +1,14 @@
 use super::Screen;
 use crate::output::Outcome;
-use crossterm::{
-    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
-    terminal,
-};
 use flate2::read::ZlibDecoder;
+use rustix::termios::{OptionalActions, SpecialCodeIndex, Termios, tcgetattr, tcgetwinsize, tcsetattr};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use std::fmt::Write as _;
 use std::io::{self, IsTerminal, Read, Write};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use std::time::{Duration, Instant};
 
 const LOOP: usize = 72;
@@ -110,14 +112,37 @@ fn next(frame: usize, stopping: bool) -> Option<usize> {
     Some(if frame == STILL - 1 { LOOP } else { frame + 1 })
 }
 
-struct Session;
+struct Session {
+    original: Termios,
+    signal: Arc<AtomicUsize>,
+}
+
+impl Session {
+    fn start() -> io::Result<Self> {
+        let original = tcgetattr(io::stdin())?;
+        let signal = Arc::new(AtomicUsize::new(0));
+        // Only the animation installs handlers, before touching the terminal. The main loop does all I/O.
+        for sig in [SIGINT, SIGTERM, SIGHUP] {
+            signal_hook::flag::register_usize(sig, signal.clone(), sig as usize)?;
+        }
+        let mut raw = original.clone();
+        raw.make_raw();
+        // Sample input once per frame. Never wait for a byte on a disconnected terminal.
+        raw.special_codes[SpecialCodeIndex::VMIN] = 0;
+        raw.special_codes[SpecialCodeIndex::VTIME] = 0;
+        tcsetattr(io::stdin(), OptionalActions::Now, &raw)?;
+        Ok(Self { original, signal })
+    }
+}
 
 impl Drop for Session {
     fn drop(&mut self) {
+        let _ = tcsetattr(io::stdin(), OptionalActions::Now, &self.original);
         let mut out = io::stdout().lock();
-        let _ = write!(out, "\x1b[0m\r\x1b[K\x1b[?25h");
-        let _ = out.flush();
-        let _ = terminal::disable_raw_mode();
+        if out.is_terminal() {
+            let _ = write!(out, "\x1b[0m\r\x1b[K\x1b[?25h");
+            let _ = out.flush();
+        }
     }
 }
 
@@ -140,101 +165,111 @@ pub(super) fn show(screen: &Screen, start: bool, plain: String, help: &str) -> O
     let Ok(reel) = Reel::load(wide, false) else {
         return Outcome::Text(plain);
     };
-    if !start || !io::stdin().is_terminal() || terminal::enable_raw_mode().is_err() {
-        return Outcome::Text(format!("{}\n{help}", reel.draw(STILL)));
+    if start
+        && io::stdin().is_terminal()
+        && let Ok(session) = Session::start()
+    {
+        return match session.play(reel, wide, help.to_owned()) {
+            Ok(outcome) => outcome,
+            Err(_) if !io::stdout().is_terminal() => Outcome::Text(String::new()),
+            Err(_) => Outcome::Text(plain),
+        };
     }
-    let _session = Session;
-    play(reel, wide, help.to_owned()).unwrap_or(Outcome::Text(plain))
+    Outcome::Text(format!("{}\n{help}", reel.draw(STILL)))
 }
 
-fn play(mut reel: Reel, mut wide: bool, mut help: String) -> io::Result<Outcome> {
-    let mut endings = Reel::load(wide, true)?;
-    let mut out = io::stdout().lock();
-    write!(out, "\x1b[?25l")?;
-    let mut redraw = true;
-    let mut frame = 0;
-    let mut stopping = false;
-    let mut deadline = Instant::now();
-    loop {
-        let image = if frame > STILL {
-            endings.draw(frame - STILL - 1)
-        } else {
-            reel.draw(frame)
-        };
-        let up = ROWS + 1 + help.lines().count();
-        if redraw {
-            let hint = if stopping {
-                "Returning to shell…"
+impl Session {
+    fn play(&self, mut reel: Reel, mut wide: bool, mut help: String) -> io::Result<Outcome> {
+        let mut endings = Reel::load(wide, true)?;
+        let mut out = io::stdout().lock();
+        let mut size = tcgetwinsize(io::stdout())?;
+        write!(out, "\x1b[?25l")?;
+        let mut redraw = true;
+        let mut frame = 0;
+        let mut stopping = false;
+        let mut deadline = Instant::now();
+        loop {
+            let image = if frame > STILL {
+                endings.draw(frame - STILL - 1)
             } else {
-                "Press any key to return"
+                reel.draw(frame)
             };
-            write!(
-                out,
-                "{}\r\n{}\r\n\x1b[2m{hint}\x1b[0m\r",
-                image.replace('\n', "\r\n"),
-                help.replace('\n', "\r\n")
-            )?;
-            redraw = false;
-        } else {
-            // Stay anchored at the hint, leaving the copyable commands untouched.
-            write!(
-                out,
-                "\x1b[{up}A{}\r\x1b[{}B",
-                image.replace('\n', "\r\n"),
-                up + 1 - ROWS
-            )?;
-        }
-        out.flush()?;
-        deadline = (deadline + Duration::from_secs_f64(1.0 / 24.0)).max(Instant::now());
-        while event::poll(deadline.saturating_duration_since(Instant::now()))? {
-            match event::read()? {
-                Event::Key(key) if key.kind == KeyEventKind::Press => {
-                    if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-                        return Ok(Outcome::Printed {
-                            out: String::new(),
-                            err: String::new(),
-                            code: 130,
-                        });
-                    }
-                    if !stopping && !redraw {
-                        write!(out, "\x1b[K\x1b[2mReturning to shell…\x1b[0m\r")?;
-                        out.flush()?;
-                    }
-                    stopping = true;
-                }
-                Event::Resize(w, h) => {
-                    if !redraw {
-                        write!(out, "\x1b[{up}A\x1b[J")?;
-                        redraw = true;
-                    }
-                    let screen = Screen {
-                        width: usize::from(w),
-                        color: true,
-                    };
-                    help = screen.shortcuts();
-                    let Some(new_wide) = layout(&screen, &help, usize::from(h)) else {
-                        return Ok(Outcome::Text(screen.heading() + &help));
-                    };
-                    if wide != new_wide {
-                        wide = new_wide;
-                        reel = Reel::load(wide, false)?;
-                        endings = Reel::load(wide, true)?;
-                    }
-                }
-                _ => {}
-            }
-            if Instant::now() >= deadline {
-                break;
-            }
-        }
-        let Some(step) = next(frame, stopping) else {
-            return Ok(Outcome::Text(if redraw {
-                format!("{}\n{help}", endings.draw(frame - STILL - 1))
+            let up = ROWS + 1 + help.lines().count();
+            if redraw {
+                let hint = if stopping {
+                    "Returning to shell…"
+                } else {
+                    "Press any key to return"
+                };
+                write!(
+                    out,
+                    "{}\r\n{}\r\n\x1b[2m{hint}\x1b[0m\r",
+                    image.replace('\n', "\r\n"),
+                    help.replace('\n', "\r\n")
+                )?;
+                redraw = false;
             } else {
-                String::new()
-            }));
-        };
-        frame = step;
+                // Stay anchored at the hint, leaving the copyable commands untouched.
+                write!(
+                    out,
+                    "\x1b[{up}A{}\r\x1b[{}B",
+                    image.replace('\n', "\r\n"),
+                    up + 1 - ROWS
+                )?;
+            }
+            out.flush()?;
+            deadline = (deadline + Duration::from_secs_f64(1.0 / 24.0)).max(Instant::now());
+            std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            let mut input = [0; 4096];
+            let n = rustix::io::read(io::stdin(), &mut input[..])?;
+            if n == 0 && !io::stdin().is_terminal() {
+                return Ok(Outcome::Text(String::new()));
+            }
+            let signal = if input[..n].contains(&3) {
+                SIGINT
+            } else {
+                self.signal.load(Ordering::Relaxed) as i32
+            };
+            if signal != 0 {
+                return Ok(Outcome::Printed {
+                    out: String::new(),
+                    err: String::new(),
+                    code: 128 + signal as u8,
+                });
+            }
+            if n > 0 && !stopping {
+                write!(out, "\x1b[K\x1b[2mReturning to shell…\x1b[0m\r")?;
+                out.flush()?;
+                stopping = true;
+            }
+            let current = tcgetwinsize(io::stdout())?;
+            if current.ws_col != size.ws_col || current.ws_row != size.ws_row {
+                size = current;
+                write!(out, "\x1b[{up}A\x1b[J")?;
+                redraw = true;
+                let screen = Screen {
+                    width: usize::from(size.ws_col),
+                    color: true,
+                };
+                help = screen.shortcuts();
+                let Some(new_wide) = layout(&screen, &help, usize::from(size.ws_row)) else {
+                    return Ok(Outcome::Text(screen.heading() + &help));
+                };
+                if wide != new_wide {
+                    wide = new_wide;
+                    reel = Reel::load(wide, false)?;
+                    endings = Reel::load(wide, true)?;
+                }
+            }
+            let Some(step) = next(frame, stopping) else {
+                return Ok(Outcome::Text(if redraw {
+                    format!("{}\n{help}", endings.draw(frame - STILL - 1))
+                } else {
+                    String::new()
+                }));
+            };
+            frame = step;
+        }
     }
 }
 
