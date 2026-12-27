@@ -482,9 +482,9 @@ fn manifest(report: &Report, json: bool) -> Outcome {
 }
 
 fn proof(report: &Report, options: &BTreeMap<&str, &str>) -> Result<Outcome, Usage> {
-    let id = options
-        .get("record")
-        .ok_or_else(|| Usage("check register proof takes --record=<id>".into()))?;
+    let id = options.get("record").ok_or_else(|| {
+        Usage("Choose a record with --record, for example --record=r-0001.\ncheck register proof --help".into())
+    })?;
     let Some(proof) = snapshot::proof(&sorted(report), id) else {
         return Ok(printed(
             String::new(),
@@ -539,8 +539,7 @@ fn verify(path: &str, options: &BTreeMap<&str, &str>) -> Result<Outcome, Usage> 
             Err(refused) => return Ok(printed(String::new(), format!("{}\n", refused.message), 1)),
         }
     }
-    let root =
-        root.ok_or_else(|| Usage("check register verify takes --root=<sha256:...> or --manifest=<file>".into()))?;
+    let root = root.ok_or_else(|| Usage("Supply a trusted --root or --manifest, for example --manifest=manifest.json.\ncheck register verify --help".into()))?;
     let proof = file(path)
         .and_then(|b| checkable_vcrs::decode(&b).ok())
         .unwrap_or(Value::Null);

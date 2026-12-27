@@ -95,6 +95,41 @@ fn docs_gives_every_guide_whole_with_its_commit() {
 }
 
 #[test]
+fn diagnostic_links_open_the_same_section_in_cli_and_mcp() {
+    for (link, heading) in [
+        (
+            "building-a-source#recovering-from-a-failed-installation",
+            "### Recovering from a failed installation",
+        ),
+        (
+            "checking-a-citation#fetching-the-publishers-file",
+            "### Fetching the publisher's file",
+        ),
+    ] {
+        let (code, guide, _) = check(&["docs", link], "");
+        assert_eq!(code, 0);
+        assert!(guide.starts_with(heading));
+        assert!(!guide.contains("## Introduction") && !guide.contains("## Starting from the template"));
+        let call = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"read_docs","arguments":{{"topic":"{link}"}}}}}}"#
+        );
+        let (_, reply, _) = check(&["mcp"], &(call + "\n"));
+        assert_eq!(
+            checkable_seal::parse(reply.as_bytes())
+                .unwrap()
+                .at(&["result", "structuredContent", "text"])
+                .unwrap()
+                .as_str(),
+            Some(guide.as_str())
+        );
+    }
+    let (_, example, _) = check(&["docs", "benchmark#running-it"], "");
+    assert!(example.contains("cmp out/result.json base/synthetic.json"));
+    assert!(!example.contains("## Reading the result"));
+    assert_eq!(check(&["docs", "building-a-source#missing"], "").0, 2);
+}
+
+#[test]
 fn docs_names_the_guides_for_a_topic_it_lacks() {
     let (code, said, why) = check(&["docs", "tax"], "");
     assert_eq!((code, said.as_str()), (2, ""));

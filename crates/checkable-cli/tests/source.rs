@@ -500,8 +500,11 @@ fn from_belongs_to_install_and_update() {
     for (word, page) in [("install", "/releases/tag/v1.0.0"), ("update", "/releases")] {
         let said = desk.stops(2, &[word]);
         let from = format!("https://github.com/checkablelaw/source-template{page}");
-        let advice = format!("check source {word} --from <folder>");
-        assert!(said.contains(&from) && said.contains(&advice), "{said}");
+        let advice = format!("check source {word} --from ../release");
+        assert!(
+            said.contains(&from) && said.lines().any(|line| line.trim() == advice),
+            "{said}"
+        );
     }
     desk.stops(2, &["test", "--from", "../source-core-1.0.0"]);
     let law = Command::new(env!("CARGO_BIN_EXE_check"))

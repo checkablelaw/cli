@@ -123,8 +123,8 @@ pub fn run(words: &[&str], args: &Args) -> Result<Outcome, Usage> {
         ["update"] => match from {
             Some(release) => update(&cores, release),
             None => Err(Stop::Usage(Usage(format!(
-                "check downloads no core: unpack a release from {RELEASES}, and give its folder with check source \
-                 update --from <folder>"
+                "check downloads no core: unpack a trusted release from {RELEASES}.\n\
+                 To change the lock to the release in ../release, run:\ncheck source update --from ../release"
             )))),
         },
         ["test"] => test(&cores, only, &mut report),

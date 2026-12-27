@@ -2,14 +2,15 @@
 
 `check source` installs one tool, source-core, at the exact version a Source pins, and runs it in the Source's folder. The core interprets `Source.toml`, checks the Source's files and builds its packages. The CLI can highlight a file declaration in `Source.toml` when the core reports a mismatch. `check` doesn't download a core: unpack a [release of source-core](https://github.com/checkablelaw/source-template/releases), and give its folder to `install` or `update` with `--from`. [source-core 0.19.0](https://github.com/checkablelaw/source-template/releases/tag/v0.19.0) has binaries for Linux only, so on a Mac `check source install` stops.
 
+Start in the root of a trusted Source. This example assumes the matching release is unpacked in `../source-core-0.19.0`. If the repository has no `Source.lock`, copy the matching lock unchanged from the trusted release before `install`. For a complete example from an empty directory, run `check docs building-a-source#installing-the-core` with CLI 0.4.0.
+
 ```sh
-check source install --from <release>   # install what Source.lock names
-check source test                       # check the files and the expected answers
-check source build [<empty folder>]     # build the packages, by default in package/
-check source update --from <release>    # pin another release in Source.lock
+check source install --from ../source-core-0.19.0 &&
+check source test &&
+check source build package
 ```
 
-Run them in the root of a trusted repository. If it has no `Source.lock`, copy the matching lock unchanged from the trusted release before `install`. After `install`, `test` and `build` work offline. See `check docs building-a-source` for the guide that came with your CLI.
+After installation, `test` and `build` work offline. Use a new or empty output directory. If `package` already exists, leave it intact and use another name, for example `check source build package-new`.
 
 ## Read the result
 
@@ -46,12 +47,20 @@ The name is `Source.lock`, with a capital S. On a Mac, `source.lock` usually ope
 `check` doesn't read the earlier `source.lock` in JSON, and `update` refuses a Source that still has it. Replace it once, by hand, with the lock of a release that reads `Source.toml`:
 
 ```sh
-git rm source.lock
-cp <release>/Source.lock Source.lock
-check source install --from <release>
+git diff --quiet HEAD -- source.lock &&
+test -f ../source-core-0.19.0/Source.lock &&
+git rm source.lock &&
+(set -C; cat ../source-core-0.19.0/Source.lock > Source.lock) &&
+check source install --from ../source-core-0.19.0
 ```
 
 ## Update
+
+Only run this if you intend to change the lock and have verified the new release in `../release`:
+
+```sh
+check source update --from ../release
+```
 
 `update` tests every package with the new core, lists the files that differ, and then pins the new core in `Source.lock`. It changes no other file of the Source. When it fails, the lock and the installed core stay as they were.
 
@@ -63,10 +72,16 @@ Commit `Source.lock` together with every file you changed for the new core, and 
 
 ## Go back to the old core
 
-If you committed the update, revert that commit. Git refuses when you have edited one of its files since, so you lose no local work:
+If you committed the update, start with a clean working tree. Find the update with `git log --oneline -- Source.lock`. Set `UPDATE_COMMIT` to its commit ID and review the changes before reverting:
 
 ```sh
-git revert <commit>
+git show "${UPDATE_COMMIT:?Set UPDATE_COMMIT to the core update commit}"
+```
+
+Only if this is the right update, run:
+
+```sh
+git revert "${UPDATE_COMMIT:?Set UPDATE_COMMIT to the core update commit}"
 ```
 
 If you haven't committed it, stash `Source.lock` and every file you changed for the new core. `git status` lists the changed files. The stash takes all your edits in the files you name, and `git stash pop` brings them back:
@@ -99,7 +114,7 @@ A Source whose `Source.toml` names no such program needs no Rust. `check` builds
 
 ## More than one package
 
-A Source can hold several packages. The `Source.toml` in the root then lists them, and each package has its own folder with its own `Source.toml`. They share the one `Source.lock` in the root. `test` and `build` take every package and stop at the first that fails. They then also show what source-core said of the packages before it, and nothing of those after it:
+A Source can hold several packages. The `Source.toml` in the root then lists them, and each package has its own folder with its own `Source.toml`. They share the one `Source.lock` in the root. `test` and `build` take every package and stop at the first that fails. They then also show what source-core said of the packages before it, and nothing of those after it. This example assumes one package is in `packages/nl` and the output directory is empty:
 
 ```sh
 check source test

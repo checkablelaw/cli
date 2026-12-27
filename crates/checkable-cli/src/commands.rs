@@ -24,11 +24,11 @@ fn tree() -> Command {
     let file = Arg::new("FILE").required(true);
     let records = option("records", "CSV", "Read records from this CSV").require_equals(true);
     let source = Command::new("source").about("Check or build an existing Source from its root")
-        .after_help("First use: check docs building-a-source. Use only a trusted Source and matching release.\nAfter installation, test and build work offline.")
+        .after_help("Use only a trusted Source and matching release. After installation, test and build work offline.\nFirst use:\n  check docs building-a-source#installing-the-core")
         .subcommand(Command::new("lock").about("Inspect Source.lock as JSON without running the core").arg(Arg::new("-").help("Read a lock from stdin")))
-        .subcommand(Command::new("install").about("Install the core pinned by Source.lock. No download.").arg(release.clone()).arg(cache.clone()).after_help("Copy the matching Source.lock unchanged from a trusted release if missing.\n  check source install --from /path/to/release\n  check source test"))
+        .subcommand(Command::new("install").about("Install the core pinned by Source.lock. No download.").arg(release.clone()).arg(cache.clone()).after_help("If Source.lock is missing, restore it unchanged from a trusted release.\nFor the guide's unpacked 0.19.0 release, run:\n  check source install --from ../source-core-0.19.0\n  check source test"))
         .subcommand(Command::new("test").about("Check files and expected answers offline").arg(package.clone()).arg(cache.clone()).after_help("If bytes differ, restore a trusted original or stop. Never rewrite digests to pass."))
-        .subcommand(Command::new("build").about("Build checked packages offline").arg(Arg::new("FOLDER").help("New or empty destination (default: package)")).arg(package.clone()).arg(cache.clone()).after_help("Example: check source build package-new --json\nKeep existing packages intact. See check docs building-a-source."))
+        .subcommand(Command::new("build").about("Build checked packages offline").arg(Arg::new("FOLDER").help("New or empty destination (default: package)")).arg(package.clone()).arg(cache.clone()).after_help("Keep existing packages intact. For a fresh directory:\n  check source build package-new --json\nGuide:\n  check docs building-a-source#reusing-the-core-offline"))
         .subcommand(Command::new("reader").about("Build only the Source's Rust reader offline").arg(package).arg(cache.clone()))
         .subcommand(Command::new("manifest").about("Inspect Source.toml through the installed core as JSON").arg(cache.clone()))
         .subcommand(Command::new("update").about("Compare cores and change the lock. Not a repair command.").arg(release.required(true)).arg(cache.clone()));
@@ -87,7 +87,7 @@ fn tree() -> Command {
         )
         .subcommand(
             Command::new("verify")
-                .about("Verify a proof with --root=<sha256:...> or --manifest=<file>")
+                .about("Verify a proof against a trusted root or manifest")
                 .arg(file.clone())
                 .args(["root", "manifest"].map(|n| Arg::new(n).long(n).require_equals(true))),
         );
@@ -104,9 +104,9 @@ fn tree() -> Command {
             .subcommand(Command::new("validate").about("Validate and fingerprint a submission").arg(file.clone()))
             .subcommand(Command::new("submit").about("Preview a submission before sending it").arg(file).arg(option("confirm","SHA256","Send only with this fingerprint").require_equals(true)))
             .subcommand(Command::new("receipt").about("Read one of your receipts").arg(Arg::new("RECEIPT").required(true))))
-        .subcommand(Command::new("docs").about("List or read the bundled offline guides").arg(Arg::new("TOPIC")).after_help("Example: check docs building-a-source"))
+        .subcommand(Command::new("docs").about("List or read the bundled offline guides").arg(Arg::new("TOPIC").help("Guide name or topic#section")).after_help("Example:\n  check docs building-a-source#installing-the-core"))
         .subcommand(Command::new("mcp").about("Serve read_docs and finding tools over MCP on stdin"))
-        .after_help("Run check <command> --help for options. For a first build: check docs building-a-source.\nOnly --fetch, finding submission and receipt use the network. Findings need CHECK_API_URL and CHECK_TOKEN.");
+        .after_help("For command options, try:\n  check source --help\nFor a first build:\n  check docs building-a-source#installing-the-core\nOnly --fetch, finding submission and receipt use the network. Findings need CHECK_API_URL and CHECK_TOKEN.");
     root.build();
     root
 }

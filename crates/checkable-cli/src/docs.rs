@@ -72,11 +72,54 @@ fn read(topic: Option<&str>) -> Result<String, Usage> {
         });
         return Ok(format!("{list}\n{}\n", source()));
     };
-    let guide = GUIDES.iter().find(|(name, _)| *name == topic).ok_or_else(|| {
+    let (name, section) = topic
+        .split_once('#')
+        .map_or((topic, None), |(name, anchor)| (name, Some(anchor)));
+    let (_, guide) = GUIDES.iter().find(|(key, _)| *key == name).ok_or_else(|| {
         let names: Vec<&str> = GUIDES.iter().map(|(name, _)| *name).collect();
         Usage(format!("no guide '{topic}'; there are {}", names.join(", ")))
     })?;
-    Ok(format!("<!-- {topic}.md. {} -->\n\n{}", source(), guide.1))
+    let Some(anchor) = section else {
+        return Ok(format!("<!-- {name}.md. {} -->\n\n{guide}", source()));
+    };
+    // Use the guide's own table of contents, including its spelling of punctuation in anchors.
+    let suffix = format!("](#{anchor})");
+    let heading = guide
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("- [")?.strip_suffix(&suffix));
+    let mut level = None;
+    let mut excerpt = String::new();
+    let mut in_example = false;
+    for line in guide.lines() {
+        if line.trim_start().starts_with("```") {
+            in_example = !in_example;
+        } else if !in_example
+            && let Some((marks, title)) = line.split_once(' ')
+            && marks.starts_with("##")
+            && marks.bytes().all(|c| c == b'#')
+        {
+            if level.is_some_and(|n| marks.len() <= n) {
+                break;
+            }
+            if heading == Some(title) {
+                level = Some(marks.len());
+            }
+        }
+        if level.is_some() {
+            excerpt.push_str(line);
+            excerpt.push('\n');
+        }
+    }
+    if excerpt.is_empty() {
+        return Err(Usage(format!(
+            "no section '{anchor}' in {name}; run check docs {name} for the contents"
+        )));
+    }
+    Ok(format!(
+        "{}\n\n<!-- {name}.md#{anchor}. {} -->\n",
+        excerpt.trim_end(),
+        source()
+    ))
 }
 
 pub fn run(words: &[&str]) -> Result<Outcome, Usage> {
@@ -91,7 +134,7 @@ pub fn run(words: &[&str]) -> Result<Outcome, Usage> {
 pub fn tool() -> Tool<'static> {
     Tool {
         name: "read_docs",
-        description: "Gives a guide of Checkable Law as Markdown, from this program and without the network. Without a topic it lists the guides.",
+        description: "Read a bundled guide or section offline as Markdown. Use topic or topic#section. Omit the topic to list guides.",
         input_schema: parse(br#"{"type":"object","properties":{"topic":{"type":"string"}}}"#)
             .expect("a tool's schema is JSON"),
         sends: false,

@@ -56,7 +56,7 @@ impl Issue {
             ),
             "own_digest_mismatch" | "publisher_digest_mismatch" => (
                 "restore_trusted_copy_or_stop",
-                "Restore the original file from a trusted copy, then run check source test. Without one, stop. Do not change the digests.",
+                "Restore the original file from a trusted copy or stop. Do not change the digests. Then run:\ncheck source test",
                 "recovering-from-a-failed-installation",
             ),
             "missing_lock" => (
@@ -66,18 +66,18 @@ impl Issue {
             ),
             "core_not_installed" => (
                 "install_pinned_core",
-                "Run check source install --from <folder> with the trusted release named by Source.lock.",
+                "If the trusted release matching Source.lock is in ../release, run:\ncheck source install --from ../release",
                 "installing-the-core",
             ),
             "output_not_empty" => (
                 "choose_empty_directory",
-                "Run check source build <new-empty-folder>. Leave the existing folder intact.",
-                "building-with-a-locked-core",
+                "Leave the existing folder intact. Choose a new folder, for example:\ncheck source build package-new",
+                "recovering-from-a-failed-installation",
             ),
             "edition_not_read" => (
                 "exclude_unread_edition",
                 "Do not rely on this edition for citations.",
-                "building-with-a-locked-core",
+                "reusing-the-core-offline",
             ),
             "no_check_of_its_own"
             | "first_day_not_compared_with_the_file"
@@ -134,7 +134,7 @@ impl Issue {
         };
         let mut diagnostic = miette::MietteDiagnostic::new(message)
             .with_code(&self.reason)
-            .with_help(format!("{help}\nGuide: check docs {} (#{anchor})", docs::topic(anchor)));
+            .with_help(format!("{help}\ncheck docs {}#{anchor}", docs::topic(anchor)));
         let mut result = String::new();
         let handler = GraphicalReportHandler::new_themed(GraphicalTheme::unicode_nocolor())
             .with_width(96)
