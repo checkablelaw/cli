@@ -277,14 +277,17 @@ fn unit(c: &Value, index: &Value, bytes: &[u8], report: &mut Report) -> Result<O
     } else {
         true
     };
-    report.checks.push(match (text(u, &["status"]), u.get("repealed")) {
-        (None, Some(Value::Bool(false))) if bwb && xml_current => {
-            finding("unit_status", Confirmed, "marked_current_in_xml")
-        }
-        (Some("current"), Some(Value::Bool(false))) if xml_current => {
-            finding("unit_status", Confirmed, "marked_current")
-        }
-        _ => finding("unit_status", Insufficient, "current_status_not_established"),
+    // Legacy indexes cannot distinguish a current unit from one not yet in force.
+    let states_status = matches!(
+        text(index, &["format"]),
+        Some("source-nl-bwb/index@4" | "source-nl-bwb/index@5" | "checkablelaw.source-index/0.3-trial")
+    );
+    report.checks.push(if !states_status {
+        finding("unit_status", Insufficient, "index_does_not_establish_current_status")
+    } else if xml_current && text(u, &["status"]) == Some("current") && u.get("repealed") == Some(&Value::Bool(false)) {
+        finding("unit_status", Confirmed, "marked_current")
+    } else {
+        finding("unit_status", Insufficient, "current_status_not_established")
     });
     Ok((bwb && paragraph.is_none()).then(|| bytes[start..end].to_vec()))
 }

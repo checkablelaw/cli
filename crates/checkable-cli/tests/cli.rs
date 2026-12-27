@@ -101,6 +101,60 @@ fn a_source_checks_the_unit_and_both_days_even_when_the_same_words_recur() {
     assert_eq!(out.status.code(), Some(2));
 }
 
+#[test]
+fn a_current_xml_mark_does_not_supply_the_status_missing_from_an_old_index() {
+    use checkable_seal::{Fingerprint, Value, parse};
+    let dir = scratch_dir("legacy-status");
+    let xml = r#"<artikel status="goed"><kop><nr>119</nr></kop><al>Tekst.</al></artikel>"#;
+    let file = "BWBR0005289_2024-01-01_0.xml";
+    let size = xml.len();
+    let hash = Fingerprint::of(xml.as_bytes());
+    let citation = format!(
+        r#"{{"register":"bwb","jurisdiction":"nl","regulation":"BWBR0005289","rendition":"2024-01-01_0","unit":{{"kind":"artikel","number":"119"}},"fingerprint":"{hash}","span":{{"start":0,"end":{size},"fingerprint":"{hash}"}},"publisher_url":"https://repository.officiele-overheidspublicaties.nl/bwb/BWBR0005289/2024-01-01_0/xml/{file}","basis":"mechanical","as_of":"2024-01-01","as_known_on":"2026-12-25"}}"#
+    );
+    let path = scratch("legacy-status.json", &citation);
+    std::fs::write(dir.join(file), xml).unwrap();
+    for (version, field, status, exit) in [
+        (3, "", "insufficient_evidence", 3),
+        (3, r#", "status":"current""#, "insufficient_evidence", 3),
+        (4, r#", "status":"current""#, "confirmed", 0),
+    ] {
+        let index = format!(
+            r#"{{"format":"source-nl-bwb/index@{version}","work":"BWBR0005289","expression":"2024-01-01_0","file":"{file}","units":[{{"article":"119","start":0,"end":{size},"repealed":false{field}}}],"texts":[],"texts_complete":true}}"#
+        );
+        std::fs::write(dir.join("index.json"), &index).unwrap();
+        let manifest = format!(
+            r#"{{"contract":"checkablelaw.source-manifest/0.1","register":"BWB","jurisdiction":"nl","works":[{{"work":"BWBR0005289","publisher_manifest":{{"generated_at":"2026-12-25T06:03:44+01:00"}},"coverage":{{"from":"2024-01-01","until":"2024-09-30"}},"editions":[{{"edition":"2024-01-01_0","held":true,"file":{{"path":"{file}","size":{size}}},"index":"index.json","in_force":{{"from":"2024-01-01"}},"shown":{{"from":"2024-01-01"}}}}]}}],"files":[{{"path":"{file}","size":{size},"sha256":"{}"}},{{"path":"index.json","size":{},"sha256":"{}"}}]}}"#,
+            hash.hex(),
+            index.len(),
+            Fingerprint::of(index.as_bytes()).hex()
+        );
+        std::fs::write(dir.join("source.json"), manifest).unwrap();
+        let out = check(&[
+            "law",
+            path.to_str().unwrap(),
+            "--source",
+            dir.to_str().unwrap(),
+            "--json",
+        ]);
+        let json = parse(&out.stdout).unwrap();
+        for (claim, expected) in [
+            ("unit_status", status),
+            ("edition", "confirmed"),
+            ("as_known_on", "confirmed"),
+        ] {
+            assert_eq!(
+                json.at(&["checks", "validity", claim, "status"])
+                    .and_then(Value::as_str),
+                Some(expected),
+                "{}",
+                stdout(&out)
+            );
+        }
+        assert_eq!(out.status.code(), Some(exit));
+    }
+}
+
 fn copy_standard(to: &Path) {
     copy_tree(&sibling("vlrs/schema"), &to.join("schema"));
     copy_tree(&sibling("vlrs/vectors"), &to.join("vectors"));
