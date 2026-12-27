@@ -19,6 +19,27 @@ fn check(args: &[&str], stdin: &str) -> (i32, String, String) {
 }
 
 #[test]
+fn only_an_omitted_topic_lists_the_guides() {
+    for (arguments, refused) in [
+        ("{}", false),
+        (r#"{"topic":7}"#, true),
+        (r#"{"topic":[]}"#, true),
+        (r#"{"topic":null}"#, true),
+    ] {
+        let call = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"read_docs","arguments":{arguments}}}}}"#
+        );
+        let (_, reply, _) = check(&["mcp"], &(call + "\n"));
+        let reply = checkable_seal::parse(reply.as_bytes()).unwrap();
+        assert_eq!(
+            reply.at(&["result", "isError"]),
+            Some(&checkable_seal::Value::Bool(refused)),
+            "{arguments}"
+        );
+    }
+}
+
+#[test]
 fn scoped_help_and_discovery_agree_on_build_options() {
     let (code, help, _) = check(&["source", "build", "--help"], "");
     assert_eq!(code, 0);

@@ -287,7 +287,21 @@ pub fn tool() -> Tool<'static> {
             .expect("a tool's schema is JSON"),
         sends: false,
         run: Box::new(|arguments| {
-            read(arguments.get("topic").and_then(Value::as_str))
+            let topic = match arguments.get("topic") {
+                None => None,
+                Some(Value::String(name)) => Some(name.as_str()),
+                Some(_) => {
+                    return Err(object(vec![
+                        ("outcome", Value::str("refused")),
+                        ("error", Value::str("invalid_topic")),
+                        (
+                            "message",
+                            Value::str("Pass a topic as a string or omit it to list the guides."),
+                        ),
+                    ]));
+                }
+            };
+            read(topic)
                 .map(|text| object(vec![("text", Value::String(text))]))
                 .map_err(|Usage(problem)| {
                     object(vec![
