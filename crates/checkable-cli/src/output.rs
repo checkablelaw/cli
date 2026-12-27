@@ -48,10 +48,19 @@ impl Outcome {
         }
     }
 
+    pub fn report_code(report: &Report) -> u8 {
+        if report.failures() > 0 {
+            1
+        } else if !report.passed() {
+            3
+        } else {
+            0
+        }
+    }
+
     pub fn print(self, json: bool) -> ExitCode {
         let code = match &self {
-            Outcome::Checked { report, .. } if report.failures() > 0 => ExitCode::from(1),
-            Outcome::Checked { report, .. } if !report.passed() => ExitCode::from(3),
+            Outcome::Checked { report, .. } => ExitCode::from(Self::report_code(report)),
             Outcome::Printed { err, code, .. } => {
                 let _ = write!(std::io::stderr().lock(), "{err}");
                 ExitCode::from(*code)

@@ -3,6 +3,8 @@ use checkable_seal::Fingerprint;
 use checkable_vlrs::Publisher;
 use std::path::{Path, PathBuf};
 
+pub const FETCH_HINT: &str = "; pass --fetch to fetch it from the publisher";
+
 pub fn default_dir() -> PathBuf {
     std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
@@ -52,10 +54,7 @@ impl Cache {
                     Some(path.into()),
                     "The document is not cached. No download was requested.".into(),
                 ));
-                return Err(format!(
-                    "{url} is not in the cache {}; pass --fetch to fetch it from the publisher",
-                    self.dir.display()
-                ));
+                return Err(format!("{url} is not in the cache {}{FETCH_HINT}", self.dir.display()));
             }
             Err(_) => (),
         }

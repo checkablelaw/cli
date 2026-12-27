@@ -37,7 +37,7 @@ impl Issue {
         }
     }
 
-    fn advice(&self) -> (&'static str, &'static str, &'static str) {
+    pub(crate) fn advice(&self) -> (&'static str, &'static str, &'static str) {
         match self.reason.as_str() {
             "document_not_cached" => (
                 "fetch_if_trusted_or_stop",

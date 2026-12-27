@@ -9,6 +9,7 @@ mod output;
 mod register;
 mod seal;
 mod source;
+mod terminal;
 
 use output::{Outcome, Usage};
 use std::ffi::OsString;
@@ -18,6 +19,7 @@ use std::process::ExitCode;
 #[derive(Debug, Default)]
 pub struct Args {
     pub json: bool,
+    pub raw: bool,
     pub fetch: bool,
     pub cache: Option<PathBuf>,
     pub standard: Option<PathBuf>,
@@ -46,6 +48,7 @@ fn parse(raw: impl Iterator<Item = OsString>) -> Result<Args, Usage> {
         };
         match word.as_str() {
             "--json" => args.json = true,
+            "--raw" => args.raw = true,
             "-h" => args.words.push("--help".into()),
             "--fetch" => args.fetch = true,
             "--cache" => args.cache = Some(path("--cache")?),
@@ -79,6 +82,9 @@ fn supports() -> String {
 fn run(args: &Args) -> Result<Outcome, Usage> {
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
     let asked = |flag: &str| words.contains(&flag);
+    if args.raw && !matches!(words.first(), Some(&"docs" | &"law")) {
+        return Err(Usage("--raw goes with check docs or check law".into()));
+    }
     if asked("--help") || words.is_empty() || words.first() == Some(&"help") {
         return commands::help(&words, args.json);
     }
@@ -117,7 +123,7 @@ fn run(args: &Args) -> Result<Outcome, Usage> {
         ));
     }
     match words.as_slice() {
-        ["docs", rest @ ..] => docs::run(rest),
+        ["docs", rest @ ..] => docs::run(rest, args),
         ["seal", rest @ ..] => seal::run(rest),
         ["law", path] => law::run(path, args),
         ["law", ..] => Err(Usage("check law takes one path".into())),

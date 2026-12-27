@@ -22,6 +22,7 @@ fn tree() -> Command {
         "Trusted local folder containing Source.lock and the core binary",
     );
     let file = Arg::new("FILE").required(true);
+    let raw = flag("raw", "Print the original text without terminal formatting");
     let records = option("records", "CSV", "Read records from this CSV").require_equals(true);
     let source = Command::new("source").about("Check or build an existing Source from its root")
         .after_help("Use only a trusted Source and matching release. After installation, test and build work offline.\nFirst use:\n  check docs building-a-source#installing-the-core")
@@ -33,7 +34,7 @@ fn tree() -> Command {
         .subcommand(Command::new("manifest").about("Inspect Source.toml through the installed core as JSON").arg(cache.clone()))
         .subcommand(Command::new("update").about("Compare cores and change the lock. Not a repair command.").arg(release.required(true)).arg(cache.clone()));
     let law = Command::new("law").about("Check a VLRS file, run or standard; compare one citation with a local Source")
-        .arg(Arg::new("PATH").required(true)).arg(cache)
+        .arg(Arg::new("PATH").required(true)).arg(cache).arg(raw.clone())
         .arg(option("source","DIR","Compare article, paragraph, edition, dates and status without fetching").conflicts_with_all(["cache","fetch","standard"]))
         .arg(option("pin","SHA256","Require this fingerprint of source.json").requires("source"))
         .arg(option("text","FILE","Compare numbered text with one whole BWB article (bwb-lids-v1)").requires("source"))
@@ -104,7 +105,7 @@ fn tree() -> Command {
             .subcommand(Command::new("validate").about("Validate and fingerprint a submission").arg(file.clone()))
             .subcommand(Command::new("submit").about("Preview a submission before sending it").arg(file).arg(option("confirm","SHA256","Send only with this fingerprint").require_equals(true)))
             .subcommand(Command::new("receipt").about("Read one of your receipts").arg(Arg::new("RECEIPT").required(true))))
-        .subcommand(Command::new("docs").about("List or read the bundled offline guides").arg(Arg::new("TOPIC").help("Guide name or topic#section")).after_help("Example:\n  check docs building-a-source#installing-the-core"))
+        .subcommand(Command::new("docs").about("List or read the bundled offline guides").arg(raw).arg(Arg::new("TOPIC").help("Guide name or topic#section")).after_help("Example:\n  check docs building-a-source#installing-the-core"))
         .subcommand(Command::new("mcp").about("Serve read_docs and finding tools over MCP on stdin"))
         .after_help("For command options, try:\n  check source --help\nFor a first build:\n  check docs building-a-source#installing-the-core\nOnly --fetch, finding submission and receipt use the network. Findings need CHECK_API_URL and CHECK_TOKEN.");
     root.build();

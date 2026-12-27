@@ -19,6 +19,10 @@ pub fn run(path: &str, args: &Args) -> Result<Outcome, Usage> {
                 .checks
                 .push(crate::fidelity::compare(result.passage.as_deref(), &text));
         }
+        if let Some(screen) = crate::terminal::Screen::detect(args) {
+            let citation = parse(&bytes).expect("compare validated the citation");
+            return Ok(screen.citation(&result.report, &citation, None));
+        }
         return Ok(Outcome::checked("a citation".into(), result.report, None));
     }
     if path.is_dir() {
@@ -88,6 +92,9 @@ pub fn run(path: &str, args: &Args) -> Result<Outcome, Usage> {
             } else {
                 cache.issue
             };
+            if let Some(screen) = crate::terminal::Screen::detect(args) {
+                return Ok(screen.citation(&report, &value, issue.as_ref()));
+            }
             return Ok(Outcome::Checked {
                 kind: "a citation".into(),
                 report: Box::new(report),

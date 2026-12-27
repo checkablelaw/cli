@@ -51,6 +51,7 @@ once_cell 1.21.4	80fe900b21f6d76c1a2ed74d3343e8a3a88c46d0	https://github.com/mat
 owo-colors 4.4.2	9e1219d32fdc04bce011271a6ea7038aae0bbced	https://github.com/owo-colors/owo-colors	-
 percent-encoding 2.3.2	91377f48bf35011d042aa5abef9e7f2a0a625aaa	https://github.com/servo/rust-url	form_urlencoded/LICENSE-MIT
 potential_utf 0.1.6	a14f2dad852be26bad277ae704abf27a15cbfed1	https://github.com/unicode-org/icu4x	utils/calendrical_calculations/LICENSE
+pulldown-cmark 0.13.6	014b61d38d235f382935bb676bab872b7680afa2	https://github.com/raphlinus/pulldown-cmark	pulldown-cmark/third_party/CommonMark/LICENSE pulldown-cmark/third_party/GitHub/LICENSE pulldown-cmark/third_party/commonmark.js/LICENSE pulldown-cmark/third_party/markdown-it/LICENSE
 regex 1.13.2	4226f214c56e584304520adb9080bcc4c792390e	https://github.com/rust-lang/regex	-
 regex-automata 0.4.19	4226f214c56e584304520adb9080bcc4c792390e	https://github.com/rust-lang/regex	-
 regex-syntax 0.8.12	4226f214c56e584304520adb9080bcc4c792390e	https://github.com/rust-lang/regex	-
@@ -80,6 +81,7 @@ toml 1.2.3+spec-1.1.0	23bd8f1290ba88362568a322c21725986a67d37e	https://github.co
 toml_datetime 1.1.3+spec-1.1.0	563cb1a5d133e39d1008d4d4148ef35d3bba379f	https://github.com/toml-rs/toml	-
 toml_parser 1.1.7+spec-1.1.0	23bd8f1290ba88362568a322c21725986a67d37e	https://github.com/toml-rs/toml	-
 typenum 1.20.1	0db9a0f731981f29266b63586c29fa07e4477b1a	https://github.com/paholg/typenum	-
+unicase 2.10.0	1e739ff80fe2297c52efda9d05f0bea1038a7eb9	https://github.com/seanmonstar/unicase	-
 unicode-width 0.1.14	9eaafa5f91b737bb5958d46f9647aa11104c6f25	https://github.com/unicode-rs/unicode-width	-
 unicode-width 0.2.3	f8c8b20d0ef0102dc4c136bcd5a1b39d2aef8a69	https://github.com/unicode-rs/unicode-width	-
 untrusted 0.9.0	89c8b8415f692d3803d183fc5fbf9ec08a6adcf4	https://github.com/briansmith/untrusted	-

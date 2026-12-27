@@ -14,6 +14,8 @@ Checkable CLI 0.4.0 is under the Apache License 2.0. The bundled guides carry th
 
 `check --help` lists the commands. Use `check source build --help` for a specific command or `check --supports --json` for the command tree and options. `check docs` lists the offline guides. `check docs building-a-source` and the MCP tool `read_docs` with topic `building-a-source` read the same revision.
 
+In a terminal, `check docs` renders the guide and turns links to other sections into commands you can copy. For a single citation, `check law` groups the results by check: ✓ confirmed, ✗ contradicted, ? insufficient evidence. Set `NO_COLOR=1` to keep the layout without colour. Use `--raw` or redirect the output for the original Markdown or plain report. Use `--json` for scripts.
+
 [Your first check](https://checkablelaw.org/docs/first-check) checks a real citation of Dutch law. The other guides cover [law](https://checkablelaw.org/docs/checking-a-citation), [registers](https://checkablelaw.org/docs/checking-a-register), [seals](https://checkablelaw.org/docs/checking-a-seal) and [output and exit codes](https://checkablelaw.org/docs/output).
 
 `check` reads only the files you give it, or for `check source` the folder you run it in, and works offline. It reaches the network only with `--fetch`, to download a publisher's file its cache lacks, and with `check finding submit` and `check finding receipt` or their MCP tools, to an address you set yourself. `--fetch` sends one request at a time, at most 2 a second, with the User-Agent `check/<version> (+https://checkablelaw.org)`, or the value of `CHECK_USER_AGENT`.
