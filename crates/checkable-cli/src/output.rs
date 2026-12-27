@@ -19,6 +19,7 @@ pub enum Outcome {
         kind: String,
         report: Box<Report>,
         summary: Option<String>,
+        issue: Option<Box<crate::source::Issue>>,
     },
     /// Output already written in full, for standard output and standard error, with its exit code. `--json` is the
     /// command's own to honour.
@@ -35,6 +36,7 @@ impl Outcome {
             kind,
             report: Box::new(report),
             summary,
+            issue: None,
         }
     }
 
@@ -64,7 +66,12 @@ impl Outcome {
             Outcome::Printed { out: text, .. } => write!(out, "{text}")?,
             _ if json => writeln!(out, "{}", write(&self.to_json()))?,
             Outcome::Text(text) | Outcome::Value { text, .. } => write!(out, "{text}")?,
-            Outcome::Checked { kind, report, summary } => {
+            Outcome::Checked {
+                kind,
+                report,
+                summary,
+                issue,
+            } => {
                 writeln!(out, "checking {kind}")?;
                 if let Some(pin) = &report.source {
                     writeln!(out, "source: {pin}")?;
@@ -90,6 +97,9 @@ impl Outcome {
                         check.verdict.name().replace('_', " "),
                         check.reason.replace('_', " ")
                     )?;
+                }
+                if let Some(issue) = issue {
+                    write!(out, "{}", issue.render(false))?;
                 }
                 if let Some(summary) = summary {
                     writeln!(out, "{summary}")?;
@@ -142,6 +152,9 @@ impl Outcome {
         }
         if !report.checks.is_empty() {
             result.set("checks", report.checks_json());
+        }
+        if let Outcome::Checked { issue: Some(issue), .. } = self {
+            result.set("diagnostics", Value::Array(vec![issue.json("integrity.document")]));
         }
         result
     }

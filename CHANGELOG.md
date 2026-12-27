@@ -3,6 +3,7 @@
 ## [0.4.0] (unreleased)
 
 **Added**
+- For one citation, `check law --json` distinguishes a missing cache entry, a download with different bytes and different bytes stored under the cited fingerprint. The diagnosis explains what to do without changing either integrity verdict.
 - `check source test` and `build` distinguish a missing lock, a changed input and a busy destination. `--json` gives separate diagnostics and warnings, recovery steps and guide references. A successful build reports the pin of each package.
 - `check docs` and MCP `read_docs` read the same offline guides. `check --supports --json` describes the command tree. `check source build --help` shows just that command.
 

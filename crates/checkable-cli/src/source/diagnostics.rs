@@ -11,7 +11,7 @@ use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 #[error("{message}")]
-pub(super) struct Issue {
+pub(crate) struct Issue {
     reason: String,
     path: Option<PathBuf>,
     message: String,
@@ -28,7 +28,7 @@ struct Declaration {
 }
 
 impl Issue {
-    pub(super) fn new(reason: &str, path: Option<PathBuf>, message: String) -> Self {
+    pub(crate) fn new(reason: &str, path: Option<PathBuf>, message: String) -> Self {
         Self {
             reason: reason.into(),
             path,
@@ -39,6 +39,21 @@ impl Issue {
 
     fn advice(&self) -> (&'static str, &'static str, &'static str) {
         match self.reason.as_str() {
+            "document_not_cached" => (
+                "fetch_if_trusted_or_stop",
+                "Retry with --fetch only if you trust the citation URL and allow network access. Otherwise stop.",
+                "fetching-the-publishers-file",
+            ),
+            "publisher_document_mismatch" => (
+                "find_trusted_original_or_stop",
+                "Find a trusted original matching the cited fingerprint or stop. Do not replace the fingerprint.",
+                "fetching-the-publishers-file",
+            ),
+            "cached_document_mismatch" => (
+                "preserve_cache_and_check_original",
+                "Keep the cached file for inspection. Check a trusted original in a separate cache or stop.",
+                "fetching-the-publishers-file",
+            ),
             "own_digest_mismatch" | "publisher_digest_mismatch" => (
                 "restore_trusted_copy_or_stop",
                 "Restore the original file from a trusted copy, then run check source test. Without one, stop. Do not change the digests.",
@@ -80,7 +95,7 @@ impl Issue {
         }
     }
 
-    fn json(&self, check: &str) -> Value {
+    pub(crate) fn json(&self, check: &str) -> Value {
         let (action, help, anchor) = self.advice();
         let mut value = object(vec![
             ("reason", Value::str(&self.reason)),
@@ -109,7 +124,7 @@ impl Issue {
         value
     }
 
-    fn render(&self, warning: bool) -> String {
+    pub(crate) fn render(&self, warning: bool) -> String {
         let (_, help, anchor) = self.advice();
         let message = match &self.path {
             Some(path) if self.declaration.is_none() && !self.message.contains(path.to_string_lossy().as_ref()) => {
@@ -119,7 +134,7 @@ impl Issue {
         };
         let mut diagnostic = miette::MietteDiagnostic::new(message)
             .with_code(&self.reason)
-            .with_help(format!("{help}\nGuide: check docs building-a-source (#{anchor})"));
+            .with_help(format!("{help}\nGuide: check docs {} (#{anchor})", docs::topic(anchor)));
         let mut result = String::new();
         let handler = GraphicalReportHandler::new_themed(GraphicalTheme::unicode_nocolor())
             .with_width(96)

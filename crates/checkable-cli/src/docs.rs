@@ -33,9 +33,16 @@ const GUIDES: [(&str, &str); 19] = guides![
 ];
 const COMMIT: &str = include_str!("../guides/COMMIT");
 
+pub fn topic(anchor: &str) -> &'static str {
+    match anchor {
+        "fetching-the-publishers-file" => "checking-a-citation",
+        _ => "building-a-source",
+    }
+}
+
 pub fn guide(anchor: &str) -> Value {
     object(vec![
-        ("topic", Value::str("building-a-source")),
+        ("topic", Value::str(topic(anchor))),
         ("anchor", Value::str(anchor)),
         ("revision", Value::str(COMMIT.trim())),
     ])

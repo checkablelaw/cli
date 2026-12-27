@@ -10,7 +10,8 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 mod diagnostics;
-use diagnostics::{Diagnostics, Issue};
+use diagnostics::Diagnostics;
+pub(crate) use diagnostics::Issue;
 
 const LOCK: &str = "Source.lock";
 const LOCK_BYTES: usize = 64 * 1024;

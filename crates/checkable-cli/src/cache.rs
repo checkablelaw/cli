@@ -1,3 +1,4 @@
+use crate::source::Issue;
 use checkable_seal::Fingerprint;
 use checkable_vlrs::Publisher;
 use std::path::{Path, PathBuf};
@@ -22,6 +23,7 @@ fn user_agent(set: Option<String>) -> String {
 pub struct Cache {
     dir: PathBuf,
     fetch: bool,
+    pub issue: Option<Issue>,
     #[cfg(feature = "fetch")]
     pace: Option<std::time::Instant>,
 }
@@ -31,28 +33,46 @@ impl Cache {
         Cache {
             dir,
             fetch,
+            issue: None,
             #[cfg(feature = "fetch")]
             pace: None,
         }
     }
 
-    fn read_or_fetch(
-        &mut self,
-        path: &Path,
-        url: &str,
-        check: impl Fn(&[u8]) -> Result<(), String>,
-    ) -> Result<Vec<u8>, String> {
-        if let Ok(bytes) = std::fs::read(path) {
-            return Ok(bytes);
-        }
-        if !self.fetch {
-            return Err(format!(
-                "{url} is not in the cache {}; pass --fetch to fetch it from the publisher",
-                self.dir.display()
-            ));
+    fn read_or_fetch(&mut self, path: &Path, url: &str, fingerprint: Option<&str>) -> Result<Vec<u8>, String> {
+        self.issue = None;
+        match std::fs::read(path) {
+            Ok(bytes) => return Ok(bytes),
+            Err(e) if !self.fetch => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    return Err(format!("{}: {e}", path.display()));
+                }
+                self.issue = Some(Issue::new(
+                    "document_not_cached",
+                    Some(path.into()),
+                    "The document is not cached. No download was requested.".into(),
+                ));
+                return Err(format!(
+                    "{url} is not in the cache {}; pass --fetch to fetch it from the publisher",
+                    self.dir.display()
+                ));
+            }
+            Err(_) => (),
         }
         let bytes = self.get(url)?;
-        check(&bytes)?;
+        if let Some(expected) = fingerprint {
+            let got = Fingerprint::of(&bytes).to_string();
+            if got != expected {
+                self.issue = Some(Issue::new(
+                    "publisher_document_mismatch",
+                    None,
+                    "The download differs from the cited document and was not cached.".into(),
+                ));
+                return Err(format!(
+                    "the publisher served other bytes than {expected} at {url}: {got}"
+                ));
+            }
+        }
         std::fs::create_dir_all(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
         let part = path.with_extension("part");
         std::fs::write(&part, &bytes)
@@ -102,16 +122,7 @@ impl Publisher for Cache {
             return Err(format!("{fingerprint} is not a fingerprint"));
         }
         let path = self.dir.join(format!("blob-{hex}"));
-        self.read_or_fetch(&path, url, |bytes| {
-            let got = Fingerprint::of(bytes).to_string();
-            if got == fingerprint {
-                Ok(())
-            } else {
-                Err(format!(
-                    "the publisher served other bytes than {fingerprint} at {url}: {got}"
-                ))
-            }
-        })
+        self.read_or_fetch(&path, url, Some(fingerprint))
     }
 
     fn manifest(&mut self, regulation: &str, url: &str) -> Result<Vec<u8>, String> {
@@ -125,7 +136,7 @@ impl Publisher for Cache {
             ));
         }
         let path = self.dir.join(format!("pub-{regulation}_manifest.xml"));
-        self.read_or_fetch(&path, url, |_| Ok(()))
+        self.read_or_fetch(&path, url, None)
     }
 }
 

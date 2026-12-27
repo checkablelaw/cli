@@ -828,6 +828,83 @@ fn seal_fingerprint_and_canonical_print_what_the_vectors_say() {
 }
 
 #[test]
+#[cfg(feature = "fetch")]
+fn a_missing_document_a_changed_download_and_a_changed_cache_are_distinct() {
+    use std::io::Write;
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let cache = scratch_dir("document-diagnostics");
+    let fingerprint = checkable_seal::Fingerprint::of(b"original");
+    let path = cache.join(format!("blob-{}", fingerprint.hex()));
+    let citation = scratch(
+        "download.json",
+        &format!(
+            r#"{{"register":"x","jurisdiction":"xx","regulation":"X-1","rendition":"1","unit":{{"kind":"article","number":"1"}},"fingerprint":"{fingerprint}","span":{{"start":0,"end":4}},"publisher_url":"http://{addr}/doc","basis":"mechanical"}}"#
+        ),
+    );
+    let run = |fetch: bool, verdict: &str, reason: &str, action: &str| {
+        let mut args = vec![
+            "law",
+            citation.to_str().unwrap(),
+            "--cache",
+            cache.to_str().unwrap(),
+            "--json",
+        ];
+        if fetch {
+            args.push("--fetch");
+        }
+        let out = check(&args);
+        assert_eq!(out.status.code(), Some(1));
+        let result = checkable_seal::parse(&out.stdout).unwrap();
+        assert_eq!(
+            result
+                .at(&["checks", "integrity", "document", "reason"])
+                .unwrap()
+                .as_str(),
+            Some(verdict)
+        );
+        let issue = &result
+            .get("diagnostics")
+            .expect("typed document diagnosis")
+            .as_array()
+            .unwrap()[0];
+        assert_eq!(issue.get("reason").unwrap().as_str(), Some(reason));
+        assert_eq!(issue.get("recovery").unwrap().as_str(), Some(action));
+    };
+    run(
+        false,
+        "document_unavailable",
+        "document_not_cached",
+        "fetch_if_trusted_or_stop",
+    );
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0; 4096];
+        assert!(stream.read(&mut buffer).unwrap() > 0);
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nchanged")
+            .unwrap();
+    });
+    run(
+        true,
+        "document_unavailable",
+        "publisher_document_mismatch",
+        "find_trusted_original_or_stop",
+    );
+    server.join().unwrap();
+    assert!(!path.exists());
+    std::fs::write(&path, b"changed").unwrap();
+    run(
+        true,
+        "document_digest_differs",
+        "cached_document_mismatch",
+        "preserve_cache_and_check_original",
+    );
+    assert_eq!(std::fs::read(path).unwrap(), b"changed");
+}
+
+#[test]
 fn law_names_the_kind_of_file_it_took() {
     let vector = sibling("vlrs/vectors/nl/dangling.json");
     let out = check(&["law", "--cache", "/nonexistent", vector.to_str().unwrap()]);

@@ -78,7 +78,22 @@ pub fn run(path: &str, args: &Args) -> Result<Outcome, Usage> {
         }
         Some(Kind::Citation) => {
             checker.check_citation(&name, &value, &mut cache, &mut report);
-            "a citation"
+            // A mismatching download never reaches the checker. Only cached bytes can contradict it here.
+            let issue = if report.checks.iter().any(|c| c.reason == "document_digest_differs") {
+                Some(crate::source::Issue::new(
+                    "cached_document_mismatch",
+                    None,
+                    "The cached bytes differ from the cited fingerprint.".into(),
+                ))
+            } else {
+                cache.issue
+            };
+            return Ok(Outcome::Checked {
+                kind: "a citation".into(),
+                report: Box::new(report),
+                summary: None,
+                issue: issue.map(Box::new),
+            });
         }
         Some(Kind::FaultRow) => {
             checker.check_schema(&name, "fault-row.schema.json", &value, &mut report);
