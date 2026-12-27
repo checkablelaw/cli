@@ -777,6 +777,8 @@ fn law_fails_a_citation_whose_span_leaves_the_document_with_or_without_a_span_fi
     }
 }
 
+const NOT_A_STRING: &str = "a span has a fingerprint that is not a string";
+
 /// A span outside its document stops the check before the span is hashed, and a document that isn't at hand before
 /// anything is, so no line may say that it was: not for a citation, a reference or a vector.
 #[test]
@@ -802,6 +804,8 @@ fn law_claims_no_hashing_for_a_citation_that_fails() {
         (&cache, length + 1, &stated, Some(outside)),
         (&cache, length + 1, "", Some(outside)),
         (&cache, length, &wrong, Some("the span of sha256:")),
+        (&cache, length, r#","fingerprint":null"#, Some(NOT_A_STRING)),
+        (&cache, length, r#","fingerprint":42"#, Some(NOT_A_STRING)),
         (&empty, length, &stated, Some("is not in the cache")),
         (&empty, length, "", Some("is not in the cache")),
     ] {
@@ -844,6 +848,42 @@ fn law_claims_no_hashing_for_a_citation_that_fails() {
             assert_eq!(said.contains("re-hashed from the publisher bytes"), at_hand, "{said}");
             assert_eq!(said.contains("verification failed"), !at_hand, "{said}");
             assert!(at_hand || !said.contains("tag_check recomputed"), "{said}");
+        }
+    }
+}
+
+/// A span's fingerprint is optional, but one that is there and isn't a string is not an absent one.
+#[test]
+fn law_fails_a_vector_with_a_span_fingerprint_that_is_not_a_string() {
+    let vector = std::fs::read(sibling("vlrs/vectors/nl/dangling.json")).unwrap();
+    let cache = sibling("vlrs/checker/cache");
+    for (span, line, claim) in [
+        (&["source", "span"][..], "1 citation(s)", "re-hashed"),
+        (&["reference_span"], "replay 6.5", "ok   "),
+    ] {
+        for value in [checkable_seal::Value::Null, checkable_seal::Value::int(42)] {
+            let mut vector = checkable_seal::parse(&vector).unwrap();
+            let at = [&["expected", "reference"], span].concat();
+            vector.at_mut(&at).unwrap().set("fingerprint", value);
+            let path = scratch("not-a-string.json", &checkable_seal::write(&vector));
+            let words = ["law", path.to_str().unwrap(), "--cache", cache.to_str().unwrap()];
+
+            let out = check(&words);
+            let said = stdout(&out);
+            assert_eq!(out.status.code(), Some(1), "{said}");
+            let mut lines = said.lines().skip_while(|found| !found.contains(line));
+            let found = lines.next().unwrap();
+            assert!(found.starts_with("FAIL ") && !found.contains(claim), "{said}");
+            assert!(lines.next().unwrap().contains(NOT_A_STRING), "{said}");
+
+            let said = stdout(&check(&[&words[..], &["--json"]].concat()));
+            let report = checkable_seal::parse(said.as_bytes()).unwrap();
+            let found = report.get("lines").unwrap().as_array().unwrap().iter().find(|found| {
+                let label = found.get("label").and_then(checkable_seal::Value::as_str);
+                label.is_some_and(|label| label.contains(line))
+            });
+            let found = checkable_seal::write(found.unwrap());
+            assert!(found.contains(NOT_A_STRING) && !found.contains("re-hashed"), "{found}");
         }
     }
 }

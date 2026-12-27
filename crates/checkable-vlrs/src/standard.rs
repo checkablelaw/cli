@@ -415,7 +415,7 @@ impl<'a> Vectors<'a> {
             .filter(|t| !t.is_empty())
             .ok_or("the target has no regulation")?;
         let fingerprint_holds =
-            text(reference_span, "fingerprint").is_none_or(|want| Fingerprint::of(tag).to_string() == want);
+            span_fingerprint(reference_span)?.is_none_or(|want| Fingerprint::of(tag).to_string() == want);
         Ok(tag.starts_with(b"<extref")
             && tag.windows(target.len()).any(|w| w == target.as_bytes())
             && fingerprint_holds)
@@ -436,7 +436,7 @@ impl<'a> Vectors<'a> {
         }
         let cut = c.get("span").ok_or("a citation has no span")?;
         let range = span(cut, bytes.len())?;
-        if let Some(want) = text(cut, "fingerprint")
+        if let Some(want) = span_fingerprint(cut)?
             && Fingerprint::of(&bytes[range]).to_string() != want
         {
             return Err(format!("the span of {fingerprint} is not {want}"));
@@ -564,6 +564,15 @@ fn rehashed(cites: &[&Value]) -> String {
         "fingerprint re-hashed from the publisher bytes; {unstated} of {} span(s) checked for bounds only, with no fingerprint stated",
         cites.len()
     )
+}
+
+/// The fingerprint a span states, which is optional. One that isn't a string is refused, not taken for an absent one.
+fn span_fingerprint(s: &Value) -> Result<Option<&str>, String> {
+    match s.get("fingerprint") {
+        None => Ok(None),
+        Some(Value::String(stated)) => Ok(Some(stated)),
+        Some(_) => Err("a span has a fingerprint that is not a string".into()),
+    }
 }
 
 fn span(s: &Value, length: usize) -> Result<std::ops::Range<usize>, String> {
