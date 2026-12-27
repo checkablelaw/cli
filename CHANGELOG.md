@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.4.0] (unreleased)
+## [0.4.0]
 
 **Changed**
 - In a terminal, `check` shows common starting points and `check --help` gives the full reference. `check docs` renders Markdown, `check law` groups single-citation results, and Source checks show recovery steps. Use `--raw` with `docs` or `law` for the original text. Piping output omits terminal styling.
