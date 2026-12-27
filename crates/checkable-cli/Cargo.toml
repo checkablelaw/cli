@@ -35,5 +35,8 @@ serde = { version = "1", default-features = false, features = ["std", "derive"] 
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 ureq = { version = "3", optional = true }
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [lints]
 workspace = true

@@ -104,6 +104,7 @@ dependencies = [
  "miette",
  "pulldown-cmark",
  "roxmltree",
+ "rustix",
  "serde",
  "terminal_size",
  "textwrap",

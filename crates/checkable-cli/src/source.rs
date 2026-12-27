@@ -745,17 +745,26 @@ impl Lock {
         if let Some(cores) = path.parent() {
             remove_left_parts(cores);
         }
-        path.parent()
+        let result = path
+            .parent()
             .map_or(Ok(()), fs::create_dir_all)
             .and_then(|()| write_program(&part, &bytes))
             // Never replace a file that appeared after verification.
-            .and_then(|()| fs::hard_link(&part, path))
-            .map_err(|e| {
-                let _ = fs::remove_file(&part);
-                Usage(format!("{}: {e}", path.display()))
-            })?;
+            .and_then(|()| {
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                {
+                    use rustix::fs::{CWD, RenameFlags, renameat_with};
+                    renameat_with(CWD, &part, CWD, path, RenameFlags::NOREPLACE).map_err(Into::into)
+                }
+                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                fs::hard_link(&part, path)
+            });
         let _ = fs::remove_file(&part);
-        Ok(())
+        match result {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists && self.verified(path)? => Ok(()),
+            Err(e) => Err(Usage(format!("{}: {e}", path.display())).into()),
+        }
     }
 }
 

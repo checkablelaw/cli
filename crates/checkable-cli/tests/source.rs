@@ -240,6 +240,24 @@ fn recovery_preserves_the_cache_argument_and_missing_input_path() {
 }
 
 #[test]
+fn concurrent_first_installs_share_one_verified_core() {
+    let desk = Desk::new("concurrent");
+    let release = desk.release("1.0.0", &format!("{CORE}\n#{}", "x".repeat(1024 * 1024)));
+    fs::copy(release.join("Source.lock"), desk.source.join("Source.lock")).unwrap();
+    let start = std::sync::Barrier::new(4);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                start.wait();
+                desk.install();
+            });
+        }
+    });
+    assert_eq!(desk.cores().len(), 1);
+    desk.passes(&["test"]);
+}
+
+#[test]
 fn a_core_with_other_bytes_than_the_lock_names_is_never_installed_or_run() {
     let desk = Desk::new("checksums");
     let binary = format!("../source-core-1.0.0/source-core-1.0.0-{}", platform());
