@@ -749,12 +749,28 @@ impl Lock {
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
             .and_then(|()| write_program(&part, &bytes))
-            // Never replace a file that appeared after verification.
             .and_then(|()| {
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 {
-                    use rustix::fs::{CWD, RenameFlags, renameat_with};
-                    renameat_with(CWD, &part, CWD, path, RenameFlags::NOREPLACE).map_err(Into::into)
+                    use rustix::fs::{CWD, FlockOperation, RenameFlags, flock, renameat_with};
+                    use rustix::io::Errno;
+                    match renameat_with(CWD, &part, CWD, path, RenameFlags::NOREPLACE) {
+                        Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => {}
+                        result => return result.map_err(Into::into),
+                    }
+                    match rustix::fs::link(&part, path) {
+                        Err(Errno::PERM | Errno::NOSYS | Errno::NOTSUP) => {}
+                        result => return result.map_err(Into::into),
+                    }
+                    // This filesystem offers neither no-replace operation. Serialize installers and
+                    // check again under the lock. An unrelated writer could still race the rename.
+                    let directory = fs::File::open(path.parent().unwrap())?;
+                    flock(&directory, FlockOperation::LockExclusive)?;
+                    match fs::symlink_metadata(path) {
+                        Ok(_) => Err(ErrorKind::AlreadyExists.into()),
+                        Err(e) if e.kind() == ErrorKind::NotFound => fs::rename(&part, path),
+                        Err(e) => Err(e),
+                    }
                 }
                 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                 fs::hard_link(&part, path)
