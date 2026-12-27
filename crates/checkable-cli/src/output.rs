@@ -185,11 +185,20 @@ pub fn usage(usage: &Usage, json: bool) -> ExitCode {
         let error = Value::Object(vec![("error".into(), Value::String(usage.0.clone()))]);
         writeln!(std::io::stdout().lock(), "{}", write(&error))
     } else {
-        writeln!(
-            std::io::stderr().lock(),
-            "check: {}\nRun 'check --help' for how to use it.",
-            usage.0
-        )
+        let mut stderr = std::io::stderr().lock();
+        let message = if !stderr.is_terminal() {
+            usage.0.clone()
+        } else if std::env::args_os().any(|arg| arg.to_string_lossy().contains('\n')) {
+            crate::terminal::literal(&usage.0)
+        } else {
+            usage
+                .0
+                .split('\n')
+                .map(crate::terminal::literal)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        writeln!(stderr, "check: {}\nRun 'check --help' for how to use it.", message)
     };
     written(result, ExitCode::from(2))
 }
