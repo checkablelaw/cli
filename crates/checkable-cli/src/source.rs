@@ -18,6 +18,7 @@ const PLATFORMS: [&str; 4] = [
     "x86_64-apple-darwin",
     "x86_64-unknown-linux-musl",
 ];
+const RELEASES: &str = "https://github.com/checkablelaw/source-template/releases";
 const PACKAGE: &str = "package";
 /// The Rust that builds a reader, the same for every maker and in CI, whatever a rust-toolchain.toml says.
 const RUST: &str = "1.88";
@@ -115,11 +116,10 @@ pub fn run(words: &[&str], args: &Args) -> Result<Outcome, Usage> {
         ["install"] => install(&cores, from),
         ["update"] => match from {
             Some(release) => update(&cores, release),
-            None => Err(Stop::Usage(Usage(
-                "source-core has no public release yet: give a release's folder, with check source update --from \
-                 <folder>"
-                    .into(),
-            ))),
+            None => Err(Stop::Usage(Usage(format!(
+                "check downloads no core: unpack a release from {RELEASES}, and give its folder with check source \
+                 update --from <folder>"
+            )))),
         },
         ["test"] => test(&cores, only),
         ["reader"] => only_reader(&cores, only),
@@ -173,9 +173,10 @@ fn install(cores: &Path, from: Option<&Path>) -> Result<String, Stop> {
     }
     let Some(release) = from else {
         return Err(Usage(format!(
-            "{} isn't installed here, and source-core has no public release yet: give the release's folder, with \
-             check source install --from <folder>",
-            lock.name()
+            "{} isn't installed here, and check downloads no core: unpack that release from {RELEASES}/tag/v{}, and \
+             give its folder with check source install --from <folder>",
+            lock.name(),
+            lock.version
         ))
         .into());
     };

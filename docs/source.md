@@ -1,6 +1,6 @@
 # A Source and its source-core
 
-`check source` installs one tool, source-core, at the exact version a Source pins, and runs it in the Source's folder. source-core reads `Source.toml`, checks the Source's files and builds its packages. `check` doesn't read `Source.toml` itself: it asks the pinned core. There is no public release of source-core yet, so `install` and `update` take a release's folder with `--from`.
+`check source` installs one tool, source-core, at the exact version a Source pins, and runs it in the Source's folder. source-core reads `Source.toml`, checks the Source's files and builds its packages. `check` doesn't read `Source.toml` itself: it asks the pinned core. `check` doesn't download a core: unpack a [release of source-core](https://github.com/checkablelaw/source-template/releases), and give its folder to `install` or `update` with `--from`. [source-core 0.19.0](https://github.com/checkablelaw/source-template/releases/tag/v0.19.0) has binaries for Linux only, so on a Mac `check source install` stops.
 
 ```sh
 check source install --from <release>   # install what Source.lock names

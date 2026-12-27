@@ -437,7 +437,12 @@ fn an_install_removes_what_a_killed_one_left() {
 #[test]
 fn from_belongs_to_install_and_update() {
     let desk = Desk::new("from");
-    assert!(desk.stops(2, &["update"]).contains("no public release"));
+    for (word, page) in [("install", "/releases/tag/v1.0.0, "), ("update", "/releases, ")] {
+        let said = desk.stops(2, &[word]);
+        let from = format!("https://github.com/checkablelaw/source-template{page}");
+        let advice = format!("check source {word} --from <folder>");
+        assert!(said.contains(&from) && said.contains(&advice), "{said}");
+    }
     desk.stops(2, &["test", "--from", "../source-core-1.0.0"]);
     let law = Command::new(env!("CARGO_BIN_EXE_check"))
         .args(["law", "x", "--from", "y"])
