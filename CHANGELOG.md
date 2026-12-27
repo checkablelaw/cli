@@ -27,7 +27,7 @@
 **Fixed**
 - In a run's folder, a row or `formalisation.json` with a number past the largest double, such as `1e400`, is not JSON (`not_finite`), as the standard's checker reads it. `check law` used to pass such a row.
 - A citation whose span lies outside its document, or ends before it starts, fails, also when the citation states no fingerprint of the span (core 5.4, step 3). `check law` used to pass such a citation.
-- `check law` says that a span was re-hashed only when the citation states its fingerprint. Without one, it says that it checked the span's bounds only.
+- `check law` says that a document or a span was re-hashed only after the whole citation passed, and of a span only when the citation states its fingerprint. Without one, it says that it checked the span's bounds only. When a citation fails, it says that the verification failed, with the reason. The line about `tag_check` no longer says that it was recomputed when the tag could not be read.
 
 ## [0.1.0] - 2026-12-11
 

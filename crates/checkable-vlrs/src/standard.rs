@@ -221,10 +221,15 @@ impl<'a> Vectors<'a> {
         for s in v.get("sources").and_then(Value::as_array).unwrap_or_default() {
             self.source(name, s, publisher, report, &mut problems);
         }
-        report.report(
-            format!("{name} {} citation(s): {}", cites.len(), rehashed(&cites)),
-            problems,
-        );
+        let label = if problems.is_empty() {
+            format!("{name} {} citation(s): {}", cites.len(), rehashed(&cites))
+        } else {
+            format!(
+                "{name} {} citation(s), with the vector's sources and fault row: verification failed",
+                cites.len()
+            )
+        };
+        report.report(label, problems);
         row
     }
 
@@ -285,8 +290,11 @@ impl<'a> Vectors<'a> {
     /// Checks a citation: its schema, then the check of core 5.4 against the publisher's bytes.
     pub fn check_citation(&self, name: &str, c: &Value, publisher: &mut dyn Publisher, report: &mut Report) {
         self.check_schema(name, "citation.schema.json", c, report);
-        let problems = self.citation(c, publisher).err().into_iter().collect();
-        report.report(format!("{name}: {}", rehashed(&[c])), problems);
+        let (label, problems) = match self.citation(c, publisher) {
+            Ok(_) => (rehashed(&[c]), vec![]),
+            Err(e) => ("citation verification failed".into(), vec![e]),
+        };
+        report.report(format!("{name}: {label}"), problems);
     }
 
     /// Checks a reference: its schema, the replay of its resolution where it has one, and every citation it rests on.
@@ -303,11 +311,13 @@ impl<'a> Vectors<'a> {
             .into_iter()
             .chain(reference.at(&["resolution", "target_citation"]))
             .collect();
-        let problems = cites.iter().filter_map(|c| self.citation(c, publisher).err()).collect();
-        report.report(
-            format!("{name} {} citation(s): {}", cites.len(), rehashed(&cites)),
-            problems,
-        );
+        let problems: Vec<String> = cites.iter().filter_map(|c| self.citation(c, publisher).err()).collect();
+        let label = if problems.is_empty() {
+            rehashed(&cites)
+        } else {
+            "verification failed".into()
+        };
+        report.report(format!("{name} {} citation(s): {label}", cites.len()), problems);
     }
 
     fn replay_label(&self, name: &str, reference: &Value) -> String {
@@ -368,15 +378,18 @@ impl<'a> Vectors<'a> {
         let (label, problems) = match (self.tag(reference, publisher).and_then(|t| words(&t)), number) {
             (Ok(w), Some(number)) => {
                 let same = stated.get("number_in_words") == Some(&Value::Bool(number_in_words(&w, number)));
-                (repr(&w), if same { vec![] } else { vec!["differs".into()] })
+                (
+                    format!("recomputed from the tag's words {}", repr(&w)),
+                    if same { vec![] } else { vec!["differs".into()] },
+                )
             }
-            (Ok(w), None) => (repr(&w), vec!["the target unit has no number".into()]),
-            (Err(e), _) => ("?".into(), vec![e]),
+            (Ok(_), None) => (
+                "not recomputed".into(),
+                vec!["the target unit has no number".to_string()],
+            ),
+            (Err(e), _) => ("not recomputed".into(), vec![e]),
         };
-        report.report(
-            format!("{name} tag_check recomputed from the tag's words {label}"),
-            problems,
-        );
+        report.report(format!("{name} tag_check {label}"), problems);
     }
 
     /// The bytes the reference span cuts from the source document.
@@ -534,8 +547,12 @@ fn text<'v>(v: &'v Value, name: &str) -> Option<&'v str> {
     v.get(name).and_then(Value::as_str)
 }
 
-/// What the check of core 5.4 compares for these citations: the fingerprint of a span is optional.
+/// What the check of core 5.4 compared for these citations once all of them passed: the fingerprint of a span is
+/// optional. Never for one that failed, because the check stops at the first problem.
 fn rehashed(cites: &[&Value]) -> String {
+    if cites.is_empty() {
+        return "nothing to re-hash".into();
+    }
     let unstated = cites
         .iter()
         .filter(|c| c.at(&["span", "fingerprint"]).is_none())

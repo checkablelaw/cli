@@ -763,7 +763,87 @@ fn law_fails_a_citation_whose_span_leaves_the_document_with_or_without_a_span_fi
                 "{start}..{end}{of_span}: {said}"
             );
             assert_eq!(said.lines().nth(3).map(str::trim), problem, "{said}");
-            assert_eq!(said.contains("span re-hashed"), !of_span.is_empty(), "{said}");
+            assert_eq!(
+                said.contains("re-hashed from the publisher bytes"),
+                problem.is_none(),
+                "{said}"
+            );
+            assert_eq!(
+                said.contains("span re-hashed"),
+                problem.is_none() && !of_span.is_empty(),
+                "{said}"
+            );
+        }
+    }
+}
+
+/// A span outside its document stops the check before the span is hashed, and a document that isn't at hand before
+/// anything is, so no line may say that it was: not for a citation, a reference or a vector.
+#[test]
+fn law_claims_no_hashing_for_a_citation_that_fails() {
+    let document = "An invented law. Article 1. Lanterns are lit at dusk.";
+    let length = document.len();
+    let print = |text: &str| checkable_seal::Fingerprint::of(text.as_bytes());
+    let cache = scratch_dir("claims-cache");
+    std::fs::write(cache.join(format!("blob-{}", print(document).hex())), document).unwrap();
+    let citation = |end: usize, of_span: &str| {
+        format!(
+            r#"{{"register":"x","jurisdiction":"xx","regulation":"X-1","rendition":"1","unit":{{"kind":"article","number":"1"}},"fingerprint":"{}","span":{{"start":17,"end":{end}{of_span}}},"publisher_url":"https://example.invalid/x","basis":"mechanical"}}"#,
+            print(document)
+        )
+    };
+    let stated = format!(r#","fingerprint":"{}""#, print(&document[17..]));
+    let wrong = format!(r#","fingerprint":"{}""#, print("other words"));
+    let outside = "lies outside the document of 53 bytes";
+    let empty = scratch_dir("claims-empty");
+    for (cache, end, of_span, why) in [
+        (&cache, length, stated.as_str(), None),
+        (&cache, length, "", None),
+        (&cache, length + 1, &stated, Some(outside)),
+        (&cache, length + 1, "", Some(outside)),
+        (&cache, length, &wrong, Some("the span of sha256:")),
+        (&empty, length, &stated, Some("is not in the cache")),
+        (&empty, length, "", Some("is not in the cache")),
+    ] {
+        let citation = citation(end, of_span);
+        let reference = format!(
+            r#"{{"source":{citation},"asserted":{{}},"target":{{"regulation":"X-2"}},"reference_span":{{"start":17,"end":20}}}}"#
+        );
+        for (name, text) in [
+            ("claims-citation.json", &citation),
+            ("claims-reference.json", &reference),
+        ] {
+            let path = scratch(name, text);
+            for json in [&["--json"][..], &[]] {
+                let words = ["law", path.to_str().unwrap(), "--cache", cache.to_str().unwrap()];
+                let said = stdout(&check(&[&words[..], json].concat()));
+                assert_eq!(
+                    said.contains("re-hashed from the publisher bytes"),
+                    why.is_none(),
+                    "{said}"
+                );
+                assert_eq!(said.contains("verification failed"), why.is_some(), "{said}");
+                assert!(said.contains(why.unwrap_or_default()), "{said}");
+            }
+        }
+    }
+
+    let nothing = scratch("claims-nothing.json", r#"{"asserted":{},"target":{}}"#);
+    let said = stdout(&check(&["law", nothing.to_str().unwrap()]));
+    assert!(said.contains("0 citation(s): nothing to re-hash"), "{said}");
+
+    for vector in std::fs::read_dir(sibling("vlrs/vectors/nl")).unwrap() {
+        let vector = vector.unwrap().path();
+        for (cache, at_hand) in [(sibling("vlrs/checker/cache"), true), (empty.clone(), false)] {
+            let said = stdout(&check(&[
+                "law",
+                vector.to_str().unwrap(),
+                "--cache",
+                cache.to_str().unwrap(),
+            ]));
+            assert_eq!(said.contains("re-hashed from the publisher bytes"), at_hand, "{said}");
+            assert_eq!(said.contains("verification failed"), !at_hand, "{said}");
+            assert!(at_hand || !said.contains("tag_check recomputed"), "{said}");
         }
     }
 }
