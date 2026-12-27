@@ -66,6 +66,15 @@ impl Package {
             format!("{}:\n{text}", self.path.display())
         }
     }
+
+    /// Why this package stopped a command, below what the core said of the packages before it.
+    fn stops(&self, said: &str, problem: Result<String, Usage>) -> Stop {
+        match problem {
+            Ok(refused) => Stop::Failed(said.to_string() + &self.says(&refused)),
+            Err(usage) if said.is_empty() => usage.into(),
+            Err(Usage(problem)) => Stop::Usage(Usage(said.to_string() + &self.says(&problem))),
+        }
+    }
 }
 
 /// Why a command stopped: the Source or a release has a problem (exit code 1), or check could not run (2).
@@ -260,16 +269,22 @@ fn test(cores: &Path, only: Option<&Path>) -> Result<String, Stop> {
     let core = lock.installed(cores)?;
     let root = folder(".")?;
     let packages = packages(&core, &root, only)?;
-    let mut said = readers(&root, &packages)?;
+    let built = readers(&root, &packages)?;
+    let mut said = String::new();
     let scratch = Scratch::new()?;
     for package in &packages {
-        match checked(&core, &root, package, &scratch.0.join(PACKAGE))? {
-            Ok(out) => said += &package.says(&out),
-            Err(problem) => return Err(Stop::Failed(package.says(&problem))),
-        }
+        let problem = match checked(&core, &root, package, &scratch.0.join(PACKAGE)) {
+            Ok(Ok(out)) => {
+                said += &package.says(&out);
+                continue;
+            }
+            Ok(Err(refused)) => Ok(refused),
+            Err(usage) => Err(usage),
+        };
+        return Err(package.stops(&said, problem));
     }
     Ok(format!(
-        "{said}passed with {}: the files, and every expected answer\n",
+        "{built}{said}passed with {}: the files, and every expected answer\n",
         lock.name()
     ))
 }
@@ -279,25 +294,30 @@ fn build(cores: &Path, only: Option<&Path>, base: &Path) -> Result<String, Stop>
     let core = lock.installed(cores)?;
     let root = folder(".")?;
     let packages = packages(&core, &root, only)?;
-    let mut said = readers(&root, &packages)?;
+    let built = readers(&root, &packages)?;
+    let mut said = String::new();
     let mut done: Vec<PathBuf> = Vec::new();
     for package in &packages {
-        let stop = match package_in(&core, &root, package, base) {
+        let problem = match package_in(&core, &root, package, base) {
             Ok(Ok((out, path))) => {
                 said += &package.says(&out);
                 done.push(path);
                 continue;
             }
-            Ok(Err(problem)) => Stop::Failed(package.says(&problem)),
-            Err(usage) => usage.into(),
+            Ok(Err(refused)) => Ok(refused),
+            Err(usage) => Err(usage),
         };
         // Half a Source must not pass for a whole one.
         for path in &done {
-            let _ = empty(path);
+            let left = match empty(path) {
+                Ok(()) => " is empty again, because a later package stopped the build\n".into(),
+                Err(e) => format!(": {e}; don't use what is left there, because a later package stopped the build\n"),
+            };
+            said = said + &path.display().to_string() + &left;
         }
-        return Err(stop);
+        return Err(package.stops(&said, problem));
     }
-    Ok(format!("{said}built with {}\n", lock.name()))
+    Ok(format!("{built}{said}built with {}\n", lock.name()))
 }
 
 /// Builds one package in its folder under `base`, and gives what the core said with that folder.

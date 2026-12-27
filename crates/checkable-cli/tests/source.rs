@@ -620,7 +620,10 @@ fn a_workspace_tests_and_builds_every_package_with_one_reader_and_one_lock() {
 
     fs::write(desk.source.join(en).join("facts.json"), "broken").unwrap();
     let said = desk.stops(1, &["test"]);
-    assert_eq!(said, "packages/en:\nread by vendor\nfacts.json is broken\n");
+    assert_eq!(
+        said,
+        "packages/nl:\nread by vendor\nok facts.json\npackages/en:\nread by vendor\nfacts.json is broken\n"
+    );
     desk.passes(&["test", "--package", nl]);
 
     fs::write(desk.source.join(en).join("Source.lock"), "").unwrap();
@@ -642,10 +645,54 @@ fn a_build_in_which_one_package_fails_leaves_none() {
     )
     .unwrap();
     desk.install();
-    assert!(desk.stops(1, &["build"]).starts_with("en:\n"));
+    let said = desk.stops(1, &["build"]);
+    assert!(said.starts_with("nl:\n") && said.ends_with("en:\n"), "{said}");
     assert!(tree(&desk.source.join("package")).is_empty());
     fs::write(desk.source.join("en/facts.json"), "en").unwrap();
     desk.passes(&["build"]);
+}
+
+#[test]
+fn a_package_that_stops_a_command_leaves_what_the_ones_before_it_said() {
+    let desk = Desk::new("said");
+    for path in ["nl", "en"] {
+        fs::create_dir(desk.source.join(path)).unwrap();
+        fs::write(desk.source.join(path).join("facts.json"), path).unwrap();
+    }
+    desk.names(&[("nl", ""), ("en", "")]);
+    let unread = "echo \"edition not read $(cat facts.json)\"";
+    let core = CORE.replace("echo \"ok facts.json\"", unread).replace(
+        "mkdir",
+        &format!(
+            "{unread}; grep -q wrong facts.json && {{ echo \"wrong case\" >&2; exit 1; }}; \
+             grep -q stuck facts.json && exit 3; mkdir"
+        ),
+    );
+    let release = desk.release("1.0.0", &core);
+    fs::copy(release.join("Source.lock"), desk.source.join("Source.lock")).unwrap();
+    desk.install();
+
+    let built = fs::canonicalize(&desk.source).unwrap().join("package/nl");
+    let test = "nl:\nedition not read nl\n".to_string();
+    let build = format!(
+        "{test}built in {0}\n{0} is empty again, because a later package stopped the build\n",
+        built.display()
+    );
+    let wrong = "en:\nedition not read en wrong\nwrong case\n";
+    for (word, before) in [("test", test), ("build", build)] {
+        fs::write(desk.source.join("en/facts.json"), "en wrong").unwrap();
+        assert_eq!(desk.stops(1, &[word]), format!("{before}{wrong}"));
+        assert_eq!(desk.stops(1, &[word, "--package", "en"]), wrong);
+
+        fs::write(desk.source.join("en/facts.json"), "en stuck").unwrap();
+        let said = desk.stops(2, &[word]);
+        assert!(
+            said.starts_with(&format!("check: {before}en:\nsource-core stopped with")),
+            "{said}"
+        );
+        let said = desk.stops(2, &[word, "--package", "en"]);
+        assert!(said.starts_with("check: source-core stopped with"), "{said}");
+    }
 }
 
 #[test]

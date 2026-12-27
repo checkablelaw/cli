@@ -93,7 +93,7 @@ A Source whose `Source.toml` names no such program needs no Rust. `check` builds
 
 ## More than one package
 
-A Source can hold several packages. The `Source.toml` in the root then lists them, and each package has its own folder with its own `Source.toml`. They share the one `Source.lock` in the root. `test` and `build` take every package and stop at the first that fails:
+A Source can hold several packages. The `Source.toml` in the root then lists them, and each package has its own folder with its own `Source.toml`. They share the one `Source.lock` in the root. `test` and `build` take every package and stop at the first that fails. They then also show what source-core said of the packages before it, and nothing of those after it:
 
 ```sh
 check source test
