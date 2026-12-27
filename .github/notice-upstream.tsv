@@ -2,41 +2,61 @@ crate	commit	repository	licence files there that NOTICE does not hold
 addr2line 0.24.2	621a3abe985b32f43dd1e8c10e003abe902c68e2	https://github.com/gimli-rs/addr2line	-
 adler2 2.0.0	8f1f7897870fae9825a92c578a5adbd02f09830e	https://github.com/oyvindln/adler2	-
 adler2 2.0.1	89a031a0f42eeff31c70dc598b398cbf31f1680f	https://github.com/oyvindln/adler2	-
+anstyle 1.0.15	88429fc3375ea2fa02eefbb4951dd3d6eb92c319	https://github.com/rust-cli/anstyle.git	-
 aws-lc-rs 1.19.0	5d496f88b40f327e28315deecc1a5a1fd1e81e95	https://github.com/aws/aws-lc-rs	aws-lc-fips-sys/LICENSE
 aws-lc-sys 0.47.0	5d496f88b40f327e28315deecc1a5a1fd1e81e95	https://github.com/aws/aws-lc-rs	aws-lc-fips-sys/LICENSE
 aws-lc 5.12.0	cd481c207e38f06aeb5766f4a1cdfce10a4c0af8	https://github.com/aws/aws-lc	third_party/googletest/CONTRIBUTORS third_party/googletest/LICENSE third_party/jitterentropy/jitterentropy-library/LICENSE.bsd third_party/jitterentropy/jitterentropy-library/LICENSE.gplv2
 base64 0.23.1	069bf7067b949f5c0a92b6ceb82492920502f2c2	https://github.com/marshallpierce/rust-base64	-
+bitflags 2.13.2	80ce9b545acb0bd42150695fc351889cac1d8eb4	https://github.com/bitflags/bitflags	-
 block-buffer 0.10.4	6d35952d3d3b124bc1049ad6fb406b42b1ce4bfe	https://github.com/RustCrypto/utils	cmov/LICENSE-MIT collectable/LICENSE-MIT cpufeatures/LICENSE-MIT fiat-constify/LICENSE-MIT hex-literal/LICENSE-MIT hybrid-array/LICENSE-MIT inout/LICENSE-MIT zeroize/LICENSE-MIT zeroize/derive/LICENSE-MIT
 bytes 1.12.2	67edc2b999d669eb4f471aff576e213dbcb58871	https://github.com/tokio-rs/bytes	-
 cfg-if 1.0.0	e60fa1efeab0ec6e90c50d93ec526e1410459c23	https://github.com/alexcrichton/cfg-if	-
 cfg-if 1.0.5	8b0a2b0fc1fa3b3741b9e72895f390cf499fe36f	https://github.com/rust-lang/cfg-if	-
+clap 4.6.10	54fac10c7b2287eed9eff478105f86dc69aaf0a4	https://github.com/clap-rs/clap	-
+clap_builder 4.6.10	54fac10c7b2287eed9eff478105f86dc69aaf0a4	https://github.com/clap-rs/clap	-
+clap_lex 1.1.2	db86ef6eccb2ed5ae16d3035982907692ecb10ef	https://github.com/clap-rs/clap	-
 compiler_builtins 0.1.158	a4c748f72a1dce652cc3e41c3a8425731bd1519a	https://github.com/rust-lang/compiler-builtins	-
 cpufeatures 0.2.17	9d92d5e95ab4c07c5d8bfd024bf2a17e96d20feb	https://github.com/RustCrypto/utils	aarch64-dit/LICENSE-MIT cmov/LICENSE-MIT collectable/LICENSE-MIT fiat-constify/LICENSE-MIT hex-literal/LICENSE-MIT inout/LICENSE-MIT opaque-debug/LICENSE-MIT zeroize/LICENSE-MIT zeroize_derive/LICENSE-MIT
 crc32fast 1.5.6	1cc840080a9f59b95018683890a0bf870fb64526	https://github.com/srijs/rust-crc32fast	-
 crypto-common 0.1.7	66a997ccf5776ce873da5a48e2885a9908e940f6	https://github.com/RustCrypto/traits	aead/LICENSE-MIT cipher/LICENSE-MIT crypto/LICENSE-MIT elliptic-curve/LICENSE-MIT kem/LICENSE-APACHE kem/LICENSE-MIT password-hash/LICENSE-MIT signature/LICENSE-MIT signature/async/LICENSE-MIT signature/derive/LICENSE-MIT universal-hash/LICENSE-MIT
 digest 0.10.7	344389411fd9718a0742435152e933a9e71461ee	https://github.com/RustCrypto/traits	aead/LICENSE-MIT cipher/LICENSE-MIT crypto/LICENSE-MIT elliptic-curve/LICENSE-MIT kem/LICENSE-APACHE kem/LICENSE-MIT password-hash/LICENSE-MIT signature/LICENSE-MIT signature/async/LICENSE-MIT signature/derive/LICENSE-MIT universal-hash/LICENSE-MIT
+errno 0.3.15	4e3a9fc63211c0a958036dce5f9dbbeae54f8bc9	https://github.com/lambda-fairy/rust-errno	-
 flate2 1.1.11	cd06529164c5447958f309e649ffe6c9d6329865	https://github.com/rust-lang/flate2-rs	-
 generic-array 0.14.7	1397d2bb40c406901b7827161b73b34b056cbe3a	https://github.com/fizyk20/generic-array.git	-
 gimli 0.31.1	7e9d923a98c5eeed4d7a8b8cb32475d1ce16ced2	https://github.com/gimli-rs/gimli	-
 hashbrown 0.15.3	631dfed6e9a4f0afd5de3f6799d02f2baa8e7050	https://github.com/rust-lang/hashbrown	-
 http 1.6.0	91b02a18413b9fe27eab7c1978953abb6445be7d	https://github.com/hyperium/http	-
 httparse 1.10.1	9f29e79f9832dbd0ae5220acb17c1866745bdecd	https://github.com/seanmonstar/httparse	-
+icu_collections 2.4.0	031d9e89f6a3fd26a14491e090729d46094328fd	https://github.com/unicode-org/icu4x	utils/calendrical_calculations/LICENSE
+icu_locale_core 2.4.0	031d9e89f6a3fd26a14491e090729d46094328fd	https://github.com/unicode-org/icu4x	utils/calendrical_calculations/LICENSE
+icu_locale_fallback 2.4.0	031d9e89f6a3fd26a14491e090729d46094328fd	https://github.com/unicode-org/icu4x	utils/calendrical_calculations/LICENSE
+icu_locale_fallback_data 2.4.0	031d9e89f6a3fd26a14491e090729d46094328fd	https://github.com/unicode-org/icu4x	utils/calendrical_calculations/LICENSE
+icu_provider 2.4.0	031d9e89f6a3fd26a14491e090729d46094328fd	https://github.com/unicode-org/icu4x	utils/calendrical_calculations/LICENSE
+icu_segmenter 2.4.0	031d9e89f6a3fd26a14491e090729d46094328fd	https://github.com/unicode-org/icu4x	utils/calendrical_calculations/LICENSE
+icu_segmenter_data 2.4.0	031d9e89f6a3fd26a14491e090729d46094328fd	https://github.com/unicode-org/icu4x	utils/calendrical_calculations/LICENSE
+is_ci 1.2.0	5e7959455a90cf9a00cafbbd533ea25d747a07d3	https://github.com/zkat/is_ci	-
 itoa 1.0.19	9339ca99a43c550b5ee36e2afe524d1c90413461	https://github.com/dtolnay/itoa	-
 libc 0.2.172	a5eab581f9c9c03f29e3edd4a4d4f850d748f2e9	https://github.com/rust-lang/libc	-
-libc 0.2.191	ccc2ff4aaab962f7fde7b8edda7379c045b1ca12	https://github.com/rust-lang/libc	-
+libc 0.2.192	898887761a5cc756e40aedf055397feb7a77adce	https://github.com/rust-lang/libc	-
+linux-raw-sys 0.12.1	0e2918cf3e366d9c923d4ca05f169b49d826db56	https://github.com/sunfishcode/linux-raw-sys	-
+litemap 0.8.3	a14f2dad852be26bad277ae704abf27a15cbfed1	https://github.com/unicode-org/icu4x	utils/calendrical_calculations/LICENSE
 log 0.4.35	a46450ba763280c29d35b53aa8ad0ff1fc1d78d0	https://github.com/rust-lang/log	-
 memchr 2.7.4	8ad339524d857a2dd9e7231b497ed92aa0f5c334	https://github.com/BurntSushi/memchr	-
 memchr 2.8.4	9a179612d1a534ccd33546b9b21b44cc4ab3dfa6	https://github.com/BurntSushi/memchr	-
+miette 7.6.0	907857058dc255caeae456e87146c629ce69cf5c	https://github.com/zkat/miette	-
 miniz_oxide 0.8.8	f177ab233c9e38cec03f7b35b9e642246c893312	https://github.com/Frommi/miniz_oxide	-
 miniz_oxide 0.9.1	4e582392df3a739d2b0dfd2c537dc33e8942be38	https://github.com/Frommi/miniz_oxide	-
 object 0.36.7	5b66b69298f6198f9d5b5bb2a0b284b4d920a92c	https://github.com/gimli-rs/object	-
 once_cell 1.21.4	80fe900b21f6d76c1a2ed74d3343e8a3a88c46d0	https://github.com/matklad/once_cell	-
+owo-colors 4.4.2	9e1219d32fdc04bce011271a6ea7038aae0bbced	https://github.com/owo-colors/owo-colors	-
 percent-encoding 2.3.2	91377f48bf35011d042aa5abef9e7f2a0a625aaa	https://github.com/servo/rust-url	form_urlencoded/LICENSE-MIT
+potential_utf 0.1.6	a14f2dad852be26bad277ae704abf27a15cbfed1	https://github.com/unicode-org/icu4x	utils/calendrical_calculations/LICENSE
 regex 1.13.2	4226f214c56e584304520adb9080bcc4c792390e	https://github.com/rust-lang/regex	-
 regex-automata 0.4.19	4226f214c56e584304520adb9080bcc4c792390e	https://github.com/rust-lang/regex	-
 regex-syntax 0.8.12	4226f214c56e584304520adb9080bcc4c792390e	https://github.com/rust-lang/regex	-
 roxmltree 0.21.3	0aa28fcc127d6a938e222830a6c90e4276bd3adf	https://github.com/RazrFalcon/roxmltree	-
 rustc-demangle 0.1.24	d43f6d58562319e93a492ac8ceb3fe258beefaf4	https://github.com/rust-lang/rustc-demangle	-
+rustix 1.1.7	643f13e6173ddcc439a5cd732c09088be1d1915a	https://github.com/bytecodealliance/rustix	-
 rustls 0.23.48	caa8b108a545eebbb9e7425a501660f464389a82	https://github.com/rustls/rustls	LICENSE
 rustls-pki-types 1.16.0	26de75cf1eab9143c5a97faa1effca237b401b86	https://github.com/rustls/pki-types	-
 rustls-webpki 0.103.17	7d4f8d83cc13d3f4169ef774aebb6319a376e000	https://github.com/rustls/webpki	third-party/chromium/LICENSE
@@ -45,15 +65,34 @@ serde_core 1.0.230	0233d417233589e5429d6235cacdb93d738d543a	https://github.com/s
 serde_spanned 1.1.3	563cb1a5d133e39d1008d4d4148ef35d3bba379f	https://github.com/toml-rs/toml	-
 sha2 0.10.9	82c36a428f8d6f05f3bfccdedb243e9d1f85359d	https://github.com/RustCrypto/hashes	ascon-hash/LICENSE-MIT belt-hash/LICENSE-MIT blake2/LICENSE-MIT fsb/LICENSE-MIT groestl/LICENSE-APACHE groestl/LICENSE-MIT jh/LICENSE-APACHE jh/LICENSE-MIT k12/LICENSE-MIT md2/LICENSE-MIT md4/LICENSE-MIT sha3/LICENSE-MIT skein/LICENSE-APACHE skein/LICENSE-MIT sm3/LICENSE-MIT tiger/LICENSE-APACHE tiger/LICENSE-MIT
 simd-adler32 0.3.10	d93164f98d7fe2daf883f2e1bec82778dd26199a	https://github.com/mcountryman/simd-adler32	-
+smallvec 1.16.7	e159bb3369c2271e2138d65bd805f6bf3c890af3	https://github.com/smallvec/smallvec	-
+stable_deref_trait 1.2.1	30002b4228f7cdee309217b6bf6eee099dda0b00	https://github.com/storyyeller/stable_deref_trait	-
+strsim 0.11.1	76c5a900e6e12cfc605eee5ab6e36300384c8682	https://github.com/rapidfuzz/strsim-rs	-
 subtle 2.6.1	5457b5448b021d1da101ababbb854e6657233943	https://github.com/dalek-cryptography/subtle	-
+supports-color 3.0.2	26ad8d206ad01ba7d6b4ad10d52f8f584aa68ec6	https://github.com/zkat/supports-color	-
+supports-hyperlinks 3.2.0	d4729ba67b7d9be04169b2c96444488936cff58e	https://github.com/zkat/supports-hyperlinks	-
+supports-unicode 3.0.0	f886c823e6f4b5760171fbafcbe42ede41e26d6c	https://github.com/zkat/supports-unicode	-
+terminal_size 0.4.4	cad29f6450c6873fe2f719b93d17bba14c15737e	https://github.com/eminence/terminal-size	-
+textwrap 0.16.4	5246c6367058468f5813abb47a48dcc138e2a5d5	https://github.com/mgeisler/textwrap	examples/wasm/LICENSE
+thiserror 2.0.24	6e9c3187672d4500180e58ccf1944c0a40ca7d3e	https://github.com/dtolnay/thiserror	-
+tinystr 0.8.5	031d9e89f6a3fd26a14491e090729d46094328fd	https://github.com/unicode-org/icu4x	utils/calendrical_calculations/LICENSE
 toml 1.2.3+spec-1.1.0	23bd8f1290ba88362568a322c21725986a67d37e	https://github.com/toml-rs/toml	-
 toml_datetime 1.1.3+spec-1.1.0	563cb1a5d133e39d1008d4d4148ef35d3bba379f	https://github.com/toml-rs/toml	-
 toml_parser 1.1.7+spec-1.1.0	23bd8f1290ba88362568a322c21725986a67d37e	https://github.com/toml-rs/toml	-
 typenum 1.20.1	0db9a0f731981f29266b63586c29fa07e4477b1a	https://github.com/paholg/typenum	-
+unicode-width 0.1.14	9eaafa5f91b737bb5958d46f9647aa11104c6f25	https://github.com/unicode-rs/unicode-width	-
+unicode-width 0.2.3	f8c8b20d0ef0102dc4c136bcd5a1b39d2aef8a69	https://github.com/unicode-rs/unicode-width	-
 untrusted 0.9.0	89c8b8415f692d3803d183fc5fbf9ec08a6adcf4	https://github.com/briansmith/untrusted	-
 ureq 3.6.0	3334a22684b9fef6e84753523322886c5bb5b538	https://github.com/algesten/ureq	-
 ureq-proto 0.7.2	24dc66a19b86f2ef1b73b4c67aa9df7eb764ec48	https://github.com/algesten/ureq-proto	-
 utf8-zero 0.8.1	b6967a15edb15bde05b587f23783109c92acc0bb	https://github.com/algesten/utf8-zero	-
+utf8_iter 1.1.0	17ac91ec5c6e18cf31a38dc1c0a704aebd35bb1f	https://github.com/hsivonen/utf8_iter	-
+utf_types 1.0.0	3e8dc643be477f9f0be8cfa21e519b742649fa80	https://github.com/hsivonen/utf_types	-
 webpki-roots 1.0.12	b5d2438fce188490ae60193c187a3b0b02f61d54	https://github.com/rustls/webpki-roots	-
 winnow 1.0.5	21b3ab2535a675768a170a851efda83253b9eb21	https://github.com/winnow-rs/winnow	-
+writeable 0.6.4	a14f2dad852be26bad277ae704abf27a15cbfed1	https://github.com/unicode-org/icu4x	utils/calendrical_calculations/LICENSE
+yoke 0.8.4	031d9e89f6a3fd26a14491e090729d46094328fd	https://github.com/unicode-org/icu4x	utils/calendrical_calculations/LICENSE
+zerofrom 0.1.8	e9575f7e4b5aeddfeeb87ada5d3e715950e8233e	https://github.com/unicode-org/icu4x	utils/calendrical_calculations/LICENSE
 zeroize 1.9.2	c66481d9952cb8f363e7140c7122e3d238581ca6	https://github.com/RustCrypto/utils	blobby/LICENSE-MIT block-buffer/LICENSE-MIT block-padding/LICENSE-MIT cmov/LICENSE-MIT cpubits/LICENSE-MIT cpufeatures/LICENSE-MIT ctutils/LICENSE-MIT dbl/LICENSE-MIT digest-io-async/LICENSE-MIT digest-io/LICENSE-MIT dit/LICENSE-MIT hex-literal/LICENSE-MIT inout/LICENSE-MIT sponge-cursor/LICENSE-MIT wycheproof2blb/LICENSE-MIT zeroize_derive/LICENSE-MIT
+zerotrie 0.2.5	a14f2dad852be26bad277ae704abf27a15cbfed1	https://github.com/unicode-org/icu4x	utils/calendrical_calculations/LICENSE
+zerovec 0.11.9	031d9e89f6a3fd26a14491e090729d46094328fd	https://github.com/unicode-org/icu4x	utils/calendrical_calculations/LICENSE

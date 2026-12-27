@@ -9,6 +9,9 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod diagnostics;
+use diagnostics::{Diagnostics, Issue};
+
 const LOCK: &str = "Source.lock";
 const LOCK_BYTES: usize = 64 * 1024;
 /// The platforms a release can hold, under the names its files use.
@@ -83,6 +86,7 @@ impl Package {
 enum Stop {
     Failed(String),
     Usage(Usage),
+    Unavailable(Issue),
 }
 
 impl From<Usage> for Stop {
@@ -112,6 +116,7 @@ pub fn run(words: &[&str], args: &Args) -> Result<Outcome, Usage> {
             "--from goes with check source install and check source update".into(),
         ));
     }
+    let mut report = Diagnostics::default();
     let done = match words {
         ["install"] => install(&cores, from),
         ["update"] => match from {
@@ -121,40 +126,16 @@ pub fn run(words: &[&str], args: &Args) -> Result<Outcome, Usage> {
                  update --from <folder>"
             )))),
         },
-        ["test"] => test(&cores, only),
+        ["test"] => test(&cores, only, &mut report),
         ["reader"] => only_reader(&cores, only),
-        ["build"] => build(&cores, only, PACKAGE.as_ref()),
-        ["build", folder] => build(&cores, only, folder.as_ref()),
+        ["build"] => build(&cores, only, PACKAGE.as_ref(), &mut report),
+        ["build", folder] => build(&cores, only, folder.as_ref(), &mut report),
         ["manifest"] => manifest(&cores),
         ["lock"] => lock(false),
         ["lock", "-"] => lock(true),
-        _ => Err(Stop::Usage(Usage(
-            "check source takes 'install', 'test', 'build [<empty folder>]', 'reader', 'update', 'manifest' or \
-             'lock [-]'"
-                .into(),
-        ))),
+        _ => return Err(crate::commands::invalid(&[&["source"][..], words].concat())),
     };
-    let (passed, out, err) = match done {
-        Ok(out) => (true, out, String::new()),
-        Err(Stop::Failed(err)) => (false, String::new(), err),
-        Err(Stop::Usage(usage)) => return Err(usage),
-    };
-    if args.json && !matches!(words, ["manifest" | "lock", ..]) {
-        let answer = Value::Object(vec![
-            ("passed".into(), Value::Bool(passed)),
-            ("text".into(), Value::String(out + &err)),
-        ]);
-        return Ok(Outcome::Printed {
-            out: write(&answer) + "\n",
-            err: String::new(),
-            code: u8::from(!passed),
-        });
-    }
-    Ok(Outcome::Printed {
-        out,
-        err,
-        code: u8::from(!passed),
-    })
+    Ok(report.finish(words[0], done, args.json))
 }
 
 fn install(cores: &Path, from: Option<&Path>) -> Result<String, Stop> {
@@ -172,13 +153,15 @@ fn install(cores: &Path, from: Option<&Path>) -> Result<String, Stop> {
         return Ok(format!("{} is already installed\n", lock.name()));
     }
     let Some(release) = from else {
-        return Err(Usage(format!(
-            "{} isn't installed here, and check downloads no core: unpack that release from {RELEASES}/tag/v{}, and \
-             give its folder with check source install --from <folder>",
-            lock.name(),
-            lock.version
-        ))
-        .into());
+        return Err(Stop::Unavailable(Issue::new(
+            "core_not_installed",
+            Some(path),
+            format!(
+                "{} isn't installed here, and check downloads no core: unpack that release from {RELEASES}/tag/v{}",
+                lock.name(),
+                lock.version
+            ),
+        )));
     };
     lock.install(&path, release)?;
     Ok(format!("installed {}\n", lock.name()))
@@ -265,7 +248,7 @@ fn words(command: &Value) -> Option<Vec<String>> {
     words.map(|word| word.as_str().map(str::to_string)).collect()
 }
 
-fn test(cores: &Path, only: Option<&Path>) -> Result<String, Stop> {
+fn test(cores: &Path, only: Option<&Path>, report: &mut Diagnostics) -> Result<String, Stop> {
     let lock = Lock::read(Path::new(LOCK))?;
     let core = lock.installed(cores)?;
     let root = folder(".")?;
@@ -274,7 +257,7 @@ fn test(cores: &Path, only: Option<&Path>) -> Result<String, Stop> {
     let mut said = String::new();
     let scratch = Scratch::new()?;
     for package in &packages {
-        let problem = match checked(&core, &root, package, &scratch.0.join(PACKAGE)) {
+        let problem = match checked(&core, &root, package, &scratch.0.join(PACKAGE), report) {
             Ok(Ok(out)) => {
                 said += &package.says(&out);
                 continue;
@@ -290,7 +273,7 @@ fn test(cores: &Path, only: Option<&Path>) -> Result<String, Stop> {
     ))
 }
 
-fn build(cores: &Path, only: Option<&Path>, base: &Path) -> Result<String, Stop> {
+fn build(cores: &Path, only: Option<&Path>, base: &Path, report: &mut Diagnostics) -> Result<String, Stop> {
     let lock = Lock::read(Path::new(LOCK))?;
     let core = lock.installed(cores)?;
     let root = folder(".")?;
@@ -299,8 +282,9 @@ fn build(cores: &Path, only: Option<&Path>, base: &Path) -> Result<String, Stop>
     let mut said = String::new();
     let mut done: Vec<PathBuf> = Vec::new();
     for package in &packages {
-        let problem = match package_in(&core, &root, package, base) {
+        let problem = match package_in(&core, &root, package, base, report) {
             Ok(Ok((out, path))) => {
+                report.built(&path);
                 said += &package.says(&out);
                 done.push(path);
                 continue;
@@ -327,16 +311,13 @@ fn package_in(
     root: &Path,
     package: &Package,
     base: &Path,
+    report: &mut Diagnostics,
 ) -> Result<Result<(String, PathBuf), String>, Usage> {
     let path = std::path::absolute(package.under(base)).map_err(|e| Usage(format!("{}: {e}", base.display())))?;
     if let Some(above) = path.parent() {
         fs::create_dir_all(above).map_err(|e| Usage(format!("{}: {e}", above.display())))?;
     }
-    let answer = ask(
-        core,
-        &package.under(root),
-        &["build-package".as_ref(), path.as_os_str()],
-    )?;
+    let answer = report.ask(core, root, package, &["build-package".as_ref(), path.as_os_str()])?;
     Ok(answer.map(|out| (out, path)))
 }
 
@@ -367,7 +348,7 @@ fn update(cores: &Path, release: &Path) -> Result<String, Stop> {
     };
     let packages = packages(&after, &root, None).map_err(|stop| match stop {
         Stop::Failed(problem) => refused(problem),
-        usage @ Stop::Usage(_) => usage,
+        other => other,
     })?;
     let difference = if packages.iter().all(|package| package.programs.is_empty()) {
         compared(&old, &before, &root, &packages, &after, refused)?
@@ -406,12 +387,12 @@ fn compared(
     let scratch = Scratch::new()?;
     let (was, is) = (scratch.0.join("old"), scratch.0.join("new"));
     for package in packages {
-        if let Err(problem) = checked(after, root, package, &is)? {
+        if let Err(problem) = checked(after, root, package, &is, &mut Diagnostics::default())? {
             return Err(refused(package.says(&problem)));
         }
     }
     for package in packages {
-        if let Err(problem) = checked(before, root, package, &was)? {
+        if let Err(problem) = checked(before, root, package, &was, &mut Diagnostics::default())? {
             return Ok(format!(
                 "{}{} refuses this Source as it is now, so there is no package to compare with, and going back \
                  takes more than {LOCK}\n",
@@ -560,15 +541,30 @@ fn folder(path: &str) -> Result<PathBuf, Usage> {
 
 /// Everything `check source test` asks of a core for one package. The core asks the questions in its cases while it
 /// builds.
-fn checked(core: &Path, root: &Path, package: &Package, base: &Path) -> Result<Answer, Usage> {
-    match ask(core, &package.under(root), &["check-inputs".as_ref()])? {
-        Ok(out) => Ok(package_in(core, root, package, base)?.map(|_| out)),
+fn checked(
+    core: &Path,
+    root: &Path,
+    package: &Package,
+    base: &Path,
+    report: &mut Diagnostics,
+) -> Result<Answer, Usage> {
+    match report.ask(core, root, package, &["check-inputs".as_ref()])? {
+        Ok(out) => Ok(package_in(core, root, package, base, report)?.map(|_| out)),
         refused => Ok(refused),
     }
 }
 
 fn ask(core: &Path, folder: &Path, arguments: &[&OsStr]) -> Result<Answer, Usage> {
-    let output = Command::new(core)
+    invoke(core, folder, arguments, None)
+}
+
+fn invoke(core: &Path, folder: &Path, arguments: &[&OsStr], channel: Option<&Path>) -> Result<Answer, Usage> {
+    let mut command = Command::new(core);
+    command.env_remove("CHECKABLE_DIAGNOSTICS");
+    if let Some(path) = channel {
+        command.env("CHECKABLE_DIAGNOSTICS", path);
+    }
+    let output = command
         .args(arguments)
         .current_dir(folder)
         .stdin(Stdio::null())
@@ -587,8 +583,8 @@ fn ask(core: &Path, folder: &Path, arguments: &[&OsStr]) -> Result<Answer, Usage
 }
 
 impl Lock {
-    fn read(path: &Path) -> Result<Self, Usage> {
-        Self::parse(&read_lock(path)?, path)
+    fn read(path: &Path) -> Result<Self, Stop> {
+        Ok(Self::parse(&read_lock(path)?, path)?)
     }
 
     /// Reads the one layout that [`Lock::toml`] writes, and no other that TOML allows, so that no two tools can read a lock differently.
@@ -713,11 +709,11 @@ impl Lock {
                 self.name()
             )));
         }
-        Err(Usage(format!(
-            "{} isn't installed here: run check source install",
-            self.name()
-        ))
-        .into())
+        Err(Stop::Unavailable(Issue::new(
+            "core_not_installed",
+            Some(path),
+            format!("{} isn't installed here: run check source install", self.name()),
+        )))
     }
 
     fn install(&self, path: &Path, release: &Path) -> Result<(), Stop> {
@@ -804,7 +800,7 @@ fn spelled(folder: &Path, name: &str) -> Result<Vec<String>, Usage> {
 }
 
 /// The bytes of a `Source.lock` under exactly that name. Every system refuses `source.lock`, which a Mac would open.
-fn read_lock(path: &Path) -> Result<Vec<u8>, Usage> {
+fn read_lock(path: &Path) -> Result<Vec<u8>, Stop> {
     let folder = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -814,9 +810,17 @@ fn read_lock(path: &Path) -> Result<Vec<u8>, Usage> {
             "{} isn't read: a Source's lock is {LOCK}, in TOML. Remove {name}, and take {LOCK} from the source-core \
              release",
             folder.join(name).display()
-        )));
+        ))
+        .into());
     }
-    read(path)
+    fs::read(path).map_err(|e| {
+        let message = format!("{}: {e}", path.display());
+        if e.kind() == ErrorKind::NotFound {
+            Stop::Unavailable(Issue::new("missing_lock", Some(path.into()), message))
+        } else {
+            Stop::Usage(Usage(message))
+        }
+    })
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, Usage> {

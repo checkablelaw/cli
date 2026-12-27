@@ -1,1 +1,2 @@
 crates/checkable-cli/tests/locks/** -text
+crates/checkable-cli/guides/** -text

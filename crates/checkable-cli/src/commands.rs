@@ -1,0 +1,193 @@
+use crate::mcp::object;
+use crate::output::{Outcome, Usage};
+use checkable_seal::{Value, write};
+use clap::{Arg, ArgAction, Command};
+
+fn tree() -> Command {
+    let flag = |name, help| Arg::new(name).long(name).action(ArgAction::SetTrue).help(help);
+    let option = |name, value, help| Arg::new(name).long(name).value_name(value).help(help);
+    let cache = option(
+        "cache",
+        "DIR",
+        "Use this cache instead of $XDG_CACHE_HOME/checkable or ~/.cache/checkable",
+    );
+    let package = option(
+        "package",
+        "DIR",
+        "Select one member by its path in Source.toml (default: all)",
+    );
+    let release = option(
+        "from",
+        "RELEASE",
+        "Trusted local folder containing Source.lock and the core binary",
+    );
+    let file = Arg::new("FILE").required(true);
+    let records = option("records", "CSV", "Read records from this CSV").require_equals(true);
+    let source = Command::new("source").about("Check or build an existing Source from its root")
+        .after_help("First use: check docs building-a-source. Use only a trusted Source and matching release.\nAfter installation, test and build work offline.")
+        .subcommand(Command::new("lock").about("Inspect Source.lock as JSON without running the core").arg(Arg::new("-").help("Read a lock from stdin")))
+        .subcommand(Command::new("install").about("Install the core pinned by Source.lock. No download.").arg(release.clone()).arg(cache.clone()).after_help("Copy the matching Source.lock unchanged from a trusted release if missing.\n  check source install --from /path/to/release\n  check source test"))
+        .subcommand(Command::new("test").about("Check files and expected answers offline").arg(package.clone()).arg(cache.clone()).after_help("If bytes differ, restore a trusted original or stop. Never rewrite digests to pass."))
+        .subcommand(Command::new("build").about("Build checked packages offline").arg(Arg::new("FOLDER").help("New or empty destination (default: package)")).arg(package.clone()).arg(cache.clone()).after_help("Example: check source build package-new --json\nKeep existing packages intact. See check docs building-a-source."))
+        .subcommand(Command::new("reader").about("Build only the Source's Rust reader offline").arg(package).arg(cache.clone()))
+        .subcommand(Command::new("manifest").about("Inspect Source.toml through the installed core as JSON").arg(cache.clone()))
+        .subcommand(Command::new("update").about("Compare cores and change the lock. Not a repair command.").arg(release.required(true)).arg(cache.clone()));
+    let law = Command::new("law").about("Check a VLRS file, run or standard; compare one citation with a local Source")
+        .arg(Arg::new("PATH").required(true)).arg(cache)
+        .arg(option("source","DIR","Compare article, paragraph, edition, dates and status without fetching").conflicts_with_all(["cache","fetch","standard"]))
+        .arg(option("pin","SHA256","Require this fingerprint of source.json").requires("source"))
+        .arg(option("text","FILE","Compare numbered text with one whole BWB article (bwb-lids-v1)").requires("source"))
+        .arg(option("standard","DIR","Read schemas from a standard checkout"))
+        .arg(flag("fetch","Fetch missing publisher bytes (at most two requests a second)"))
+        .after_help("Without a passage fingerprint, document integrity leaves the passage open. No check decides whether the law applies to a case.");
+    let register = Command::new("register")
+        .about("Check a VCRS register")
+        .arg(Arg::new("REGISTER"))
+        .arg(records.clone())
+        .arg(option("expect", "FILE", "Compare expected results").require_equals(true))
+        .subcommand(
+            Command::new("export")
+                .about("Write one register export")
+                .arg(file.clone())
+                .arg(records.clone()),
+        )
+        .subcommand(
+            Command::new("statement")
+                .about("Draft a conformance statement")
+                .arg(file.clone())
+                .arg(records.clone())
+                .args(
+                    [
+                        "level",
+                        "auditor-firm",
+                        "auditor-standard",
+                        "auditor-engagement",
+                        "auditor-date",
+                        "issued-on",
+                    ]
+                    .map(|n| Arg::new(n).long(n).require_equals(true)),
+                ),
+        )
+        .subcommand(
+            Command::new("manifest")
+                .about("Print the snapshot manifest")
+                .arg(file.clone())
+                .arg(records.clone()),
+        )
+        .subcommand(
+            Command::new("proof")
+                .about("Print one inclusion proof")
+                .arg(file.clone())
+                .arg(records)
+                .arg(
+                    option("record", "ID", "Record to prove")
+                        .require_equals(true)
+                        .required(true),
+                ),
+        )
+        .subcommand(
+            Command::new("verify")
+                .about("Verify a proof with --root=<sha256:...> or --manifest=<file>")
+                .arg(file.clone())
+                .args(["root", "manifest"].map(|n| Arg::new(n).long(n).require_equals(true))),
+        );
+    let mut root = Command::new("check").about("Check law, registers and seals against their open standards")
+        .disable_help_subcommand(true)
+        .arg(flag("json","Print one JSON object; combine with --help to inspect commands").global(true))
+        .arg(flag("version","Print the installed version").global(true))
+        .arg(flag("supports","List standards; add --json for commands and options").global(true))
+        .subcommand(source).subcommand(law).subcommand(register)
+        .subcommand(Command::new("seal").about("Check a Seal statement and its files").arg(Arg::new("FILE").num_args(1..))
+            .subcommand(Command::new("fingerprint").about("Fingerprint file bytes").arg(file.clone()))
+            .subcommand(Command::new("canonical").about("Print canonical JSON (RFC 8785)").arg(file.clone())))
+        .subcommand(Command::new("finding").about("Work with private findings (draft, made-up cases only)")
+            .subcommand(Command::new("validate").about("Validate and fingerprint a submission").arg(file.clone()))
+            .subcommand(Command::new("submit").about("Preview a submission before sending it").arg(file).arg(option("confirm","SHA256","Send only with this fingerprint").require_equals(true)))
+            .subcommand(Command::new("receipt").about("Read one of your receipts").arg(Arg::new("RECEIPT").required(true))))
+        .subcommand(Command::new("docs").about("List or read the bundled offline guides").arg(Arg::new("TOPIC")).after_help("Example: check docs building-a-source"))
+        .subcommand(Command::new("mcp").about("Serve read_docs and finding tools over MCP on stdin"))
+        .after_help("Run check <command> --help for options. For a first build: check docs building-a-source.\nOnly --fetch, finding submission and receipt use the network. Findings need CHECK_API_URL and CHECK_TOKEN.");
+    root.build();
+    root
+}
+
+fn describe(command: &Command) -> Value {
+    let arguments = command
+        .get_arguments()
+        .map(|arg| {
+            object(vec![
+                (
+                    "name",
+                    Value::String(
+                        arg.get_long()
+                            .map_or_else(|| arg.get_id().to_string(), |n| format!("--{n}")),
+                    ),
+                ),
+                ("required", Value::Bool(arg.is_required_set())),
+                ("takes_value", Value::Bool(arg.get_action().takes_values())),
+                ("equals", Value::Bool(arg.is_require_equals_set())),
+                (
+                    "help",
+                    Value::String(arg.get_help().map(|v| v.to_string()).unwrap_or_default()),
+                ),
+            ])
+        })
+        .collect();
+    object(vec![
+        ("name", Value::str(command.get_name())),
+        ("options", Value::Array(arguments)),
+        (
+            "commands",
+            Value::Array(command.get_subcommands().map(describe).collect()),
+        ),
+    ])
+}
+
+fn answer(command: &Command, text: String, json: bool) -> Outcome {
+    if !json {
+        return Outcome::Text(text);
+    }
+    let mut value = describe(command);
+    value.set("version", Value::str(env!("CARGO_PKG_VERSION")));
+    value.set("text", Value::String(text));
+    Outcome::Printed {
+        out: write(&value) + "\n",
+        err: String::new(),
+        code: 0,
+    }
+}
+
+pub fn supports(text: String, json: bool) -> Outcome {
+    answer(&tree(), text, json)
+}
+
+pub fn help(words: &[&str], json: bool) -> Result<Outcome, Usage> {
+    let mut root = tree();
+    let mut command = &mut root;
+    for word in words.iter().filter(|s| !matches!(**s, "--help" | "help")) {
+        if command.get_subcommands().next().is_none()
+            || command.get_positionals().next().is_some() && command.find_subcommand(word).is_none()
+        {
+            break;
+        }
+        command = command.find_subcommand_mut(word).ok_or_else(|| invalid(words))?;
+    }
+    let text = format!(
+        "check {}: {}\n\nExit codes: 0 passed, 1 failed or contradicted, 2 could not run, 3 insufficient evidence alone with --source.\nhttps://checkablelaw.org\n",
+        env!("CARGO_PKG_VERSION"),
+        command.render_help()
+    );
+    Ok(answer(command, text, json))
+}
+
+pub fn invalid(words: &[&str]) -> Usage {
+    Usage(
+        tree()
+            .try_get_matches_from(std::iter::once("check").chain(words.iter().copied()))
+            .err()
+            .map_or_else(
+                || "missing or invalid command; try check source --help".into(),
+                |e| e.to_string(),
+            ),
+    )
+}

@@ -1,0 +1,415 @@
+use super::{Answer, Package, Scratch, Stop, invoke};
+use crate::docs;
+use crate::mcp::object;
+use crate::output::{Outcome, Usage};
+use checkable_seal::{Fingerprint, Value, parse, write};
+use miette::{GraphicalReportHandler, GraphicalTheme, NamedSource, SourceSpan};
+use std::ffi::OsStr;
+use std::fmt::Write;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+#[derive(Debug, thiserror::Error, PartialEq)]
+#[error("{message}")]
+pub(super) struct Issue {
+    reason: String,
+    path: Option<PathBuf>,
+    message: String,
+    declaration: Option<Box<Declaration>>,
+}
+
+#[derive(Debug, PartialEq)]
+struct Declaration {
+    file: PathBuf,
+    line: usize,
+    column: usize,
+    span: SourceSpan,
+    text: String,
+}
+
+impl Issue {
+    pub(super) fn new(reason: &str, path: Option<PathBuf>, message: String) -> Self {
+        Self {
+            reason: reason.into(),
+            path,
+            message,
+            declaration: None,
+        }
+    }
+
+    fn advice(&self) -> (&'static str, &'static str, &'static str) {
+        match self.reason.as_str() {
+            "own_digest_mismatch" | "publisher_digest_mismatch" => (
+                "restore_trusted_copy_or_stop",
+                "Restore the original file from a trusted copy, then run check source test. Without one, stop. Do not change the digests.",
+                "recovering-from-a-failed-installation",
+            ),
+            "missing_lock" => (
+                "restore_trusted_lock_or_stop",
+                "Copy the matching Source.lock unchanged from a trusted release. If you cannot verify the release, stop.",
+                "installing-the-core",
+            ),
+            "core_not_installed" => (
+                "install_pinned_core",
+                "Run check source install --from <folder> with the trusted release named by Source.lock.",
+                "installing-the-core",
+            ),
+            "output_not_empty" => (
+                "choose_empty_directory",
+                "Run check source build <new-empty-folder>. Leave the existing folder intact.",
+                "building-with-a-locked-core",
+            ),
+            "edition_not_read" => (
+                "exclude_unread_edition",
+                "Do not rely on this edition for citations.",
+                "building-with-a-locked-core",
+            ),
+            "no_check_of_its_own"
+            | "first_day_not_compared_with_the_file"
+            | "days_rest_on_your_statement"
+            | "absence_rests_on_parts_without_law" => (
+                "review_publisher_evidence",
+                "Compare this claim with the publisher before relying on it.",
+                "building-with-a-locked-core",
+            ),
+            _ => (
+                "stop",
+                "Stop and review the core report before changing any files.",
+                "building-with-a-locked-core",
+            ),
+        }
+    }
+
+    fn json(&self, check: &str) -> Value {
+        let (action, help, anchor) = self.advice();
+        let mut value = object(vec![
+            ("reason", Value::str(&self.reason)),
+            ("check", Value::str(check)),
+            (
+                "path",
+                self.path
+                    .as_ref()
+                    .map_or(Value::Null, |p| Value::str(&p.to_string_lossy())),
+            ),
+            ("message", Value::str(&self.message)),
+            ("recovery", Value::str(action)),
+            ("help", Value::str(help)),
+            ("guide", docs::guide(anchor)),
+        ]);
+        if let Some(Declaration { file, line, column, .. }) = self.declaration.as_deref() {
+            value.set(
+                "declaration",
+                object(vec![
+                    ("path", Value::str(&file.to_string_lossy())),
+                    ("line", Value::int(*line as i64)),
+                    ("column", Value::int(*column as i64)),
+                ]),
+            );
+        }
+        value
+    }
+
+    fn render(&self, warning: bool) -> String {
+        let (_, help, anchor) = self.advice();
+        let message = match &self.path {
+            Some(path) if self.declaration.is_none() && !self.message.contains(path.to_string_lossy().as_ref()) => {
+                format!("{}: {self}", path.display())
+            }
+            _ => self.to_string(),
+        };
+        let mut diagnostic = miette::MietteDiagnostic::new(message)
+            .with_code(&self.reason)
+            .with_help(format!("{help}\nGuide: check docs building-a-source (#{anchor})"));
+        let mut result = String::new();
+        let handler = GraphicalReportHandler::new_themed(GraphicalTheme::unicode_nocolor())
+            .with_width(96)
+            .with_context_lines(0);
+        if warning {
+            diagnostic = diagnostic.with_severity(miette::Severity::Warning);
+        }
+        if let Some(Declaration { file, span, text, .. }) = self.declaration.as_deref() {
+            diagnostic = diagnostic.with_label(miette::LabeledSpan::new_with_span(
+                Some("file declaration".into()),
+                *span,
+            ));
+            let report = miette::Report::new(diagnostic)
+                .with_source_code(NamedSource::new(file.display().to_string(), text.clone()));
+            let _ = handler.render_report(&mut result, report.as_ref());
+        } else {
+            let _ = handler.render_report(&mut result, &diagnostic);
+        }
+        result
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Diagnostics {
+    errors: Vec<Issue>,
+    warnings: Vec<Issue>,
+    packages: Vec<Value>,
+}
+
+impl Diagnostics {
+    pub(super) fn built(&mut self, path: &Path) {
+        if let Ok(bytes) = fs::read(path.join("source.json")) {
+            let pin = format!("sha256:{}", Fingerprint::of(&bytes).hex());
+            self.packages.push(object(vec![
+                ("path", Value::str(&path.to_string_lossy())),
+                ("pin", Value::String(pin)),
+            ]));
+        }
+    }
+
+    pub(super) fn ask(
+        &mut self,
+        core: &Path,
+        root: &Path,
+        package: &Package,
+        args: &[&OsStr],
+    ) -> Result<Answer, Usage> {
+        // Diagnostics are optional. Only the process exit status decides whether the check passed.
+        let destination = args.get(1).map(Path::new);
+        let scratch = std::env::temp_dir()
+            .canonicalize()
+            .ok()
+            .filter(|p| {
+                !p.starts_with(root)
+                    && !destination
+                        .and_then(|d| d.canonicalize().ok())
+                        .is_some_and(|d| p.starts_with(d))
+            })
+            .and_then(|_| Scratch::new().ok());
+        let channel = scratch
+            .as_ref()
+            .and_then(|s| s.0.canonicalize().ok())
+            .map(|p| p.join("diagnostics.json"));
+        let answer = invoke(core, &package.under(root), args, channel.as_deref())?;
+        let report = channel
+            .filter(|p| p.is_file() && !p.is_symlink())
+            .and_then(|p| fs::read(p).ok())
+            .and_then(|b| parse(&b).ok());
+        if let Some(report) = report
+            && report.get("version") == Some(&Value::int(1))
+            && let Some(rows) = report.get("diagnostics").and_then(Value::as_array)
+        {
+            for row in rows {
+                let field = |key| row.get(key).and_then(Value::as_str);
+                if let (Some(severity), Some(code), Some(message)) =
+                    (field("severity"), field("code"), field("message"))
+                    && (severity == "warning" || severity == "error" && answer.is_err())
+                {
+                    self.add(
+                        package,
+                        severity == "warning",
+                        code,
+                        field("path"),
+                        message,
+                        destination,
+                    );
+                }
+            }
+        } else {
+            let text = match &answer {
+                Ok(out) => out,
+                Err(err) => err,
+            };
+            self.legacy(package, text, answer.is_err(), destination);
+        }
+        Ok(answer)
+    }
+
+    fn add(
+        &mut self,
+        package: &Package,
+        warning: bool,
+        code: &str,
+        path: Option<&str>,
+        message: &str,
+        destination: Option<&Path>,
+    ) {
+        let local = path.map(Path::new).filter(|p| {
+            !p.as_os_str().is_empty()
+                && p.components()
+                    .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+        });
+        let path = if code == "output_not_empty" {
+            destination.map(Path::to_path_buf)
+        } else {
+            local.map(|p| {
+                if package.path == Path::new(".") {
+                    p.into()
+                } else {
+                    package.path.join(p)
+                }
+            })
+        };
+        let mut issue = Issue::new(code, path, message.to_owned());
+        if matches!(code, "own_digest_mismatch" | "publisher_digest_mismatch")
+            && let Some(name) = local.and_then(Path::to_str)
+        {
+            let file = if package.path == Path::new(".") {
+                PathBuf::from("Source.toml")
+            } else {
+                package.path.join("Source.toml")
+            };
+            if let Ok(text) = fs::read_to_string(&file) {
+                let entry = format!("path = \"{name}\"");
+                let mut matches = text.lines().enumerate().filter(|(_, s)| s.trim() == entry);
+                if let Some((line, s)) = matches.next()
+                    && matches.next().is_none()
+                    && let Some(column) = s.find('"').map(|i| i + 1)
+                {
+                    let offset = text.split_inclusive('\n').take(line).map(str::len).sum::<usize>() + column;
+                    issue.declaration = Some(Box::new(Declaration {
+                        file,
+                        line: line + 1,
+                        column: column + 1,
+                        span: (offset, name.len()).into(),
+                        text,
+                    }));
+                }
+            }
+        }
+        let list = if warning { &mut self.warnings } else { &mut self.errors };
+        if !list.contains(&issue) {
+            list.push(issue);
+        }
+    }
+
+    // Core 0.19.0 only emits tab-separated records. Never infer a repair from arbitrary prose.
+    fn legacy(&mut self, package: &Package, text: &str, failed: bool, destination: Option<&Path>) {
+        for line in text.lines() {
+            let fields: Vec<_> = line.split('\t').collect();
+            match fields.as_slice() {
+                [code @ ("own_digest_mismatch" | "publisher_digest_mismatch"), path] if failed => self.add(
+                    package,
+                    false,
+                    code,
+                    Some(path),
+                    &format!("{path} differs from its recorded digest"),
+                    None,
+                ),
+                ["edition not read", _, path, ..] => {
+                    self.add(package, true, "edition_not_read", Some(path), line, None)
+                }
+                [
+                    kind @ ("no check of its own"
+                    | "first day not compared with the file"
+                    | "days rest on your statement"
+                    | "absence rests on parts without law"),
+                    _,
+                    ..,
+                ] => self.add(package, true, &kind.replace(' ', "_"), None, line, None),
+                _ if failed
+                    && destination.is_some_and(|p| {
+                        line == format!("{} is not an empty folder", p.display())
+                            && p.read_dir().is_ok_and(|mut d| d.next().is_some())
+                    }) =>
+                {
+                    self.add(package, false, "output_not_empty", None, line, destination)
+                }
+                _ => (),
+            }
+        }
+    }
+
+    pub(super) fn finish(mut self, check: &str, done: Result<String, Stop>, json: bool) -> Outcome {
+        let (code, text) = match done {
+            Ok(out) if matches!(check, "lock" | "manifest") => {
+                return Outcome::Printed {
+                    out,
+                    err: String::new(),
+                    code: 0,
+                };
+            }
+            Ok(out) => (0, out),
+            Err(Stop::Failed(err)) => (1, err),
+            Err(Stop::Usage(Usage(err))) => (2, err),
+            Err(Stop::Unavailable(issue)) => {
+                let text = issue.to_string();
+                self.errors.push(issue);
+                (2, text)
+            }
+        };
+        let mut err = String::new();
+        let terminal = |errors: &[Issue]| {
+            text.split_inclusive('\n')
+                .filter(|line| {
+                    let line = line.trim_end();
+                    !self
+                        .warnings
+                        .iter()
+                        .any(|i| i.reason == "edition_not_read" && i.message == line)
+                        && !errors.iter().any(|i| {
+                            i.message == line
+                                || i.reason == "output_not_empty"
+                                    && i.path
+                                        .as_ref()
+                                        .is_some_and(|p| line == format!("{} is not an empty folder", p.display()))
+                                || line.split_once('\t').is_some_and(|(code, path)| {
+                                    code == i.reason && i.path.as_deref() == Some(Path::new(path))
+                                })
+                        })
+                })
+                .collect::<String>()
+        };
+        if code != 0 {
+            self.packages.clear();
+            if self.errors.is_empty() {
+                self.errors.push(Issue::new("source_error", None, text.clone()));
+                err = text.clone();
+                if code == 2 {
+                    err = format!("check: {err}\n");
+                }
+            } else if !json {
+                if code == 1 {
+                    err = terminal(&self.errors);
+                }
+                for (index, issue) in self.errors.iter().enumerate() {
+                    if !matches!(
+                        issue.reason.as_str(),
+                        "own_digest_mismatch" | "publisher_digest_mismatch"
+                    ) || !self.errors[..index]
+                        .iter()
+                        .any(|other| other.path == issue.path && other.advice() == issue.advice())
+                    {
+                        err += &issue.render(false);
+                    } else {
+                        let _ = writeln!(err, "Also: {}", issue.reason);
+                    }
+                }
+            }
+        }
+        let out = if json {
+            let mut value = if code == 2 {
+                object(vec![("error", Value::String(text))])
+            } else {
+                object(vec![("passed", Value::Bool(code == 0)), ("text", Value::String(text))])
+            };
+            value.set(
+                "diagnostics",
+                Value::Array(self.errors.iter().map(|i| i.json(check)).collect()),
+            );
+            value.set(
+                "warnings",
+                Value::Array(self.warnings.iter().map(|i| i.json(check)).collect()),
+            );
+            if let [package] = self.packages.as_slice() {
+                value.set("pin", package.get("pin").unwrap().clone());
+            }
+            value.set("packages", Value::Array(self.packages));
+            err.clear();
+            write(&value) + "\n"
+        } else {
+            let mut out = if code == 0 { terminal(&[]) } else { String::new() };
+            let stream = if code == 0 { &mut out } else { &mut err };
+            for warning in self.warnings {
+                if warning.reason == "edition_not_read" || !stream.contains(&warning.message) {
+                    *stream += &warning.render(true);
+                }
+            }
+            out
+        };
+        Outcome::Printed { out, err, code }
+    }
+}

@@ -26,6 +26,66 @@ struct Desk {
     source: PathBuf,
 }
 
+#[test]
+fn a_core_report_adds_context_but_cannot_reverse_a_failure() {
+    let desk = Desk::new("channel");
+    let core = CORE.replace("echo \"ok facts.json\"", r#"
+        test ! -e "$CHECKABLE_DIAGNOSTICS" || exit 2
+        printf '%s' '{"version":1,"diagnostics":[{"severity":"warning","code":"edition_not_read","message":"Unread","path":"file.pdf"},{"severity":"error","code":"publisher_digest_mismatch","message":"Changed","path":"input.xml"}]}' > "$CHECKABLE_DIAGNOSTICS"
+        echo 'unrelated text'; exit 1"#);
+    let release = desk.release("1.0.0", &core);
+    fs::copy(release.join("Source.lock"), desk.source.join("Source.lock")).unwrap();
+    desk.install();
+    let output = desk.check(&["test", "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stderr.is_empty());
+    let result = checkable_seal::parse(&output.stdout).unwrap();
+    for (list, reason, path) in [
+        ("warnings", "edition_not_read", "file.pdf"),
+        ("diagnostics", "publisher_digest_mismatch", "input.xml"),
+    ] {
+        let issue = &result.get(list).unwrap().as_array().unwrap()[0];
+        assert_eq!(issue.get("reason").unwrap().as_str(), Some(reason));
+        assert_eq!(issue.get("path").unwrap().as_str(), Some(path));
+    }
+    let terminal = desk.stops(1, &["test"]);
+    assert!(terminal.contains("Unread") && terminal.contains("Changed"));
+}
+
+#[test]
+fn source_diagnostics_distinguish_recovery_without_parsing_english() {
+    let desk = Desk::new("diagnostics");
+    let core = CORE.replace(
+        "echo \"ok facts.json\"",
+        "printf 'publisher_digest_mismatch\\tinputs/file.xml\\n'; exit 1",
+    );
+    desk.release("1.0.0", &core);
+    fs::copy(
+        desk.root.join("source-core-1.0.0/Source.lock"),
+        desk.source.join("Source.lock"),
+    )
+    .unwrap();
+    desk.install();
+    let diagnosis = |code, reason, path, action| {
+        let result = desk.check(&["test", "--json"]);
+        assert_eq!(result.status.code(), Some(code));
+        assert!(result.stderr.is_empty());
+        let report = checkable_seal::parse(&result.stdout).unwrap();
+        let issue = &report.get("diagnostics").unwrap().as_array().unwrap()[0];
+        for (key, value) in [("reason", reason), ("path", path), ("recovery", action)] {
+            assert_eq!(issue.get(key).unwrap().as_str(), Some(value));
+        }
+    };
+    diagnosis(
+        1,
+        "publisher_digest_mismatch",
+        "inputs/file.xml",
+        "restore_trusted_copy_or_stop",
+    );
+    fs::remove_file(desk.source.join("Source.lock")).unwrap();
+    diagnosis(2, "missing_lock", "Source.lock", "restore_trusted_lock_or_stop");
+}
+
 impl Desk {
     /// A Source on version 1.0.0, not installed yet.
     fn new(name: &str) -> Self {
@@ -437,7 +497,7 @@ fn an_install_removes_what_a_killed_one_left() {
 #[test]
 fn from_belongs_to_install_and_update() {
     let desk = Desk::new("from");
-    for (word, page) in [("install", "/releases/tag/v1.0.0, "), ("update", "/releases, ")] {
+    for (word, page) in [("install", "/releases/tag/v1.0.0"), ("update", "/releases")] {
         let said = desk.stops(2, &[word]);
         let from = format!("https://github.com/checkablelaw/source-template{page}");
         let advice = format!("check source {word} --from <folder>");

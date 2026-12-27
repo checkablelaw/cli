@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.0] (unreleased)
+
+**Added**
+- `check source test` and `build` distinguish a missing lock, a changed input and a busy destination. `--json` gives separate diagnostics and warnings, recovery steps and guide references. A successful build reports the pin of each package.
+- `check docs` and MCP `read_docs` read the same offline guides. `check --supports --json` describes the command tree. `check source build --help` shows just that command.
+
 ## [0.3.0]
 
 **Added**

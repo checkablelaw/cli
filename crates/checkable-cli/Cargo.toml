@@ -24,6 +24,9 @@ checkable-seal = { path = "../checkable-seal" }
 checkable-vcrs = { path = "../checkable-vcrs" }
 checkable-vlrs = { path = "../checkable-vlrs" }
 checkable-validity = { path = "../checkable-validity" }
+clap = { version = "4.6", default-features = false, features = ["std", "help", "usage", "error-context", "suggestions"] }
+miette = { version = "7.6", features = ["fancy-no-backtrace"] }
+thiserror = "2"
 roxmltree = "0.21"
 serde = { version = "1", default-features = false, features = ["std", "derive"] }
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }

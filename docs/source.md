@@ -1,6 +1,6 @@
 # A Source and its source-core
 
-`check source` installs one tool, source-core, at the exact version a Source pins, and runs it in the Source's folder. source-core reads `Source.toml`, checks the Source's files and builds its packages. `check` doesn't read `Source.toml` itself: it asks the pinned core. `check` doesn't download a core: unpack a [release of source-core](https://github.com/checkablelaw/source-template/releases), and give its folder to `install` or `update` with `--from`. [source-core 0.19.0](https://github.com/checkablelaw/source-template/releases/tag/v0.19.0) has binaries for Linux only, so on a Mac `check source install` stops.
+`check source` installs one tool, source-core, at the exact version a Source pins, and runs it in the Source's folder. The core interprets `Source.toml`, checks the Source's files and builds its packages. The CLI can highlight a file declaration in `Source.toml` when the core reports a mismatch. `check` doesn't download a core: unpack a [release of source-core](https://github.com/checkablelaw/source-template/releases), and give its folder to `install` or `update` with `--from`. [source-core 0.19.0](https://github.com/checkablelaw/source-template/releases/tag/v0.19.0) has binaries for Linux only, so on a Mac `check source install` stops.
 
 ```sh
 check source install --from <release>   # install what Source.lock names
@@ -9,7 +9,13 @@ check source build [<empty folder>]     # build the packages, by default in pack
 check source update --from <release>    # pin another release in Source.lock
 ```
 
-Run them in the root of the repository. After `install`, `test` and `build` work offline.
+Run them in the root of a trusted repository. If it has no `Source.lock`, copy the matching lock unchanged from the trusted release before `install`. After `install`, `test` and `build` work offline. See `check docs building-a-source` for the guide that came with your CLI.
+
+## Read the result
+
+`check source build --json` writes one object. Check the exit status first: 0 passed, 1 failed, 2 could not run. Read `warnings` even on success: `edition_not_read` means you cannot rely on that edition for citations. `packages` lists each output path and its `source.json` fingerprint. A single package also has a top-level `pin`.
+
+On failure, use `diagnostics[].reason`, `path`, `check`, `recovery` and `guide` rather than parsing `text`. For `own_digest_mismatch` or `publisher_digest_mismatch`, restore the original file from a trusted copy and run `check source test` again. Without that copy, stop. Never edit the digests to make a test pass. `declaration`, when available, points to the file reference, not a changed byte. For `output_not_empty`, choose another empty folder. An unknown error gives no automatic repair.
 
 ## Source.lock
 

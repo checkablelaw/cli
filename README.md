@@ -4,7 +4,7 @@
 
 Checkable CLI is `check`, one binary that checks law, registers and seals against the open standards of [Checkable Law](https://checkablelaw.org).
 
-Checkable CLI 0.3.0 is under the Apache License 2.0.
+Checkable CLI 0.4.0 is under the Apache License 2.0. The bundled guides carry their own licence and attribution.
 
 ## Install
 
@@ -12,7 +12,7 @@ Checkable CLI 0.3.0 is under the Apache License 2.0.
 
 ## Use
 
-`check --help` lists the commands and their options.
+`check --help` lists the commands. Use `check source build --help` for a specific command or `check --supports --json` for the command tree and options. `check docs` lists the offline guides. `check docs building-a-source` and the MCP tool `read_docs` with topic `building-a-source` read the same revision.
 
 [Your first check](https://checkablelaw.org/docs/first-check) checks a real citation of Dutch law. The other guides cover [law](https://checkablelaw.org/docs/checking-a-citation), [registers](https://checkablelaw.org/docs/checking-a-register), [seals](https://checkablelaw.org/docs/checking-a-seal) and [output and exit codes](https://checkablelaw.org/docs/output).
 
@@ -32,7 +32,7 @@ For a run's folder, `check law` checks the format of the rows, not the bytes beh
 
 ## Versions
 
-| Standard | Version 0.3.0 checks against |
+| Standard | Version 0.4.0 checks against |
 |---|---|
 | SEAL | 1.0 |
 | VLRS | 0.1.0-beta.1, and 0.1.0-beta.2, a draft that is not released |
