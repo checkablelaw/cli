@@ -762,7 +762,33 @@ fn law_fails_a_citation_whose_span_leaves_the_document_with_or_without_a_span_fi
                 Some(i32::from(problem.is_some())),
                 "{start}..{end}{of_span}: {said}"
             );
-            assert_eq!(said.lines().nth(3).map(str::trim), problem, "{said}");
+            if let Some(problem) = problem {
+                assert!(said.contains(problem), "{said}");
+            }
+            let json = check(&[
+                "law",
+                citation.to_str().unwrap(),
+                "--cache",
+                cache.to_str().unwrap(),
+                "--json",
+            ]);
+            let report = checkable_seal::parse(&json.stdout).unwrap();
+            let passage = if problem.is_some() {
+                "contradicted"
+            } else if of_span.is_empty() {
+                "insufficient_evidence"
+            } else {
+                "confirmed"
+            };
+            for (claim, expected) in [("document", "confirmed"), ("passage", passage)] {
+                assert_eq!(
+                    report
+                        .at(&["checks", "integrity", claim, "status"])
+                        .and_then(checkable_seal::Value::as_str),
+                    Some(expected)
+                );
+                assert!(said.contains(&format!("{claim}: {}", expected.replace('_', " "))));
+            }
             assert_eq!(
                 said.contains("re-hashed from the publisher bytes"),
                 problem.is_none(),

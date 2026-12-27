@@ -1,7 +1,15 @@
 use checkable_seal::{Value, write};
-use checkable_vlrs::{Report, Status};
+use checkable_vlrs::{Report, Status, Verdict};
 use std::io::{self, Write};
 use std::process::ExitCode;
+
+fn status(verdict: Verdict) -> &'static str {
+    match verdict {
+        Verdict::Confirmed => "confirmed",
+        Verdict::Contradicted => "contradicted",
+        Verdict::Insufficient => "insufficient_evidence",
+    }
+}
 
 /// Why check could not run: a wrong command line, or a file it could not read.
 #[derive(Debug)]
@@ -17,7 +25,7 @@ pub enum Outcome {
     /// A check: the kind of thing it took the input for, its report, and a closing line.
     Checked {
         kind: String,
-        report: Report,
+        report: Box<Report>,
         summary: Option<String>,
     },
     /// Output already written in full, for standard output and standard error, with its exit code. `--json` is the
@@ -31,7 +39,11 @@ impl Outcome {
     }
 
     pub fn checked(kind: String, report: Report, summary: Option<String>) -> Self {
-        Outcome::Checked { kind, report, summary }
+        Outcome::Checked {
+            kind,
+            report: Box::new(report),
+            summary,
+        }
     }
 
     pub fn value(name: &str, value: Value, text: String) -> Self {
@@ -73,6 +85,16 @@ impl Outcome {
                         writeln!(out, "    {problem}")?;
                     }
                 }
+                for check in &report.checks {
+                    writeln!(
+                        out,
+                        "{} / {}: {} ({})",
+                        check.group,
+                        check.claim,
+                        status(check.verdict).replace('_', " "),
+                        check.reason.replace('_', " ")
+                    )?;
+                }
                 if let Some(summary) = summary {
                     writeln!(out, "{summary}")?;
                 }
@@ -108,7 +130,7 @@ impl Outcome {
                 ])
             })
             .collect();
-        Value::Object(vec![
+        let mut result = Value::Object(vec![
             (
                 "tool".into(),
                 Value::String(format!("check {}", env!("CARGO_PKG_VERSION"))),
@@ -118,7 +140,24 @@ impl Outcome {
             ("failures".into(), Value::Number(report.failures().into())),
             ("not_checkable".into(), Value::Number(report.skips().into())),
             ("lines".into(), Value::Array(lines)),
-        ])
+        ]);
+        if !report.checks.is_empty() {
+            let mut groups = Value::Object(vec![]);
+            for check in &report.checks {
+                if !groups.has(check.group) {
+                    groups.set(check.group, Value::Object(vec![]));
+                }
+                groups.get_mut(check.group).unwrap().set(
+                    check.claim,
+                    Value::Object(vec![
+                        ("status".into(), Value::str(status(check.verdict))),
+                        ("reason".into(), Value::str(check.reason)),
+                    ]),
+                );
+            }
+            result.set("checks", groups);
+        }
+        result
     }
 }
 

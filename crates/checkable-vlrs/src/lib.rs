@@ -11,7 +11,7 @@ pub use checkable_schema::{SchemaError, Schemas};
 pub use replay::{Replayed, replay};
 pub use rules::{Broken, end_rules, flat, id_rules, rules};
 pub use standard::{
-    Line, Publisher, Report, Status, Vectors, check_standard, fault_row, folder_rules, version_in_core,
+    Check, Line, Publisher, Report, Status, Vectors, Verdict, check_standard, fault_row, folder_rules, version_in_core,
 };
 
 /// The current draft of the standard: published for comment and not released (core 9, 13). A folder that names no

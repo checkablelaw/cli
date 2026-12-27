@@ -50,6 +50,22 @@ pub struct Report {
     pub lines: Vec<Line>,
     pub vectors: usize,
     pub rows: Vec<Value>,
+    pub checks: Vec<Check>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Confirmed,
+    Contradicted,
+    Insufficient,
+}
+
+#[derive(Debug)]
+pub struct Check {
+    pub group: &'static str,
+    pub claim: &'static str,
+    pub verdict: Verdict,
+    pub reason: &'static str,
 }
 
 impl Report {
@@ -89,6 +105,11 @@ impl Report {
     #[must_use]
     pub fn skips(&self) -> usize {
         self.lines.iter().filter(|l| l.status == Status::Skip).count()
+            + self
+                .checks
+                .iter()
+                .filter(|c| c.verdict == Verdict::Insufficient)
+                .count()
     }
 
     #[must_use]
@@ -290,7 +311,7 @@ impl<'a> Vectors<'a> {
     /// Checks a citation: its schema, then the check of core 5.4 against the publisher's bytes.
     pub fn check_citation(&self, name: &str, c: &Value, publisher: &mut dyn Publisher, report: &mut Report) {
         self.check_schema(name, "citation.schema.json", c, report);
-        let (label, problems) = match self.citation(c, publisher) {
+        let (label, problems) = match self.inspect(c, publisher, &mut report.checks) {
             Ok(_) => (rehashed(&[c]), vec![]),
             Err(e) => ("citation verification failed".into(), vec![e]),
         };
@@ -439,6 +460,27 @@ impl<'a> Vectors<'a> {
 
     /// Fetches a citation's document, then checks its fingerprint and the fingerprint of its span (core 5.4).
     fn citation(&self, c: &Value, publisher: &mut dyn Publisher) -> Result<Vec<u8>, String> {
+        self.inspect(c, publisher, &mut vec![])
+    }
+
+    fn inspect(&self, c: &Value, publisher: &mut dyn Publisher, checks: &mut Vec<Check>) -> Result<Vec<u8>, String> {
+        use Verdict::*;
+        let document = |verdict, reason| Check {
+            group: "integrity",
+            claim: "document",
+            verdict,
+            reason,
+        };
+        let passage = |verdict, reason| Check {
+            group: "integrity",
+            claim: "passage",
+            verdict,
+            reason,
+        };
+        let offset = checks.len();
+        checks.push(document(Insufficient, "document_unavailable"));
+        checks.push(passage(Insufficient, "document_unavailable"));
+        let checks = &mut checks[offset..];
         let fingerprint = text(c, "fingerprint").ok_or("a citation has no fingerprint")?;
         let url = self
             .documents
@@ -447,13 +489,27 @@ impl<'a> Vectors<'a> {
             .or_else(|| text(c, "publisher_url"))
             .ok_or_else(|| format!("no source and no publisher_url names the document {fingerprint}"))?;
         let bytes = publisher.document(fingerprint, url)?;
-        if Fingerprint::of(&bytes).to_string() != fingerprint {
-            return Err(format!("the bytes at hand for {url} are not {fingerprint}"));
-        }
+        let matches = Fingerprint::of(&bytes).to_string() == fingerprint;
+        checks[0] = if matches {
+            document(Confirmed, "document_digest_matches")
+        } else {
+            document(Contradicted, "document_digest_differs")
+        };
+        checks[1] = passage(Contradicted, "invalid_span");
         let cut = c.get("span").ok_or("a citation has no span")?;
         let range = span(cut, bytes.len())?;
-        if let Some(want) = span_fingerprint(cut)?
-            && Fingerprint::of(&bytes[range]).to_string() != want
+        checks[1] = match span_fingerprint(cut)? {
+            None => passage(Insufficient, "bounds_only_no_passage_digest"),
+            Some(want) if Fingerprint::of(&bytes[range]).to_string() != want => {
+                passage(Contradicted, "passage_digest_differs")
+            }
+            Some(_) => passage(Confirmed, "passage_digest_matches"),
+        };
+        if !matches {
+            return Err(format!("the bytes at hand for {url} are not {fingerprint}"));
+        }
+        if checks[1].verdict == Contradicted
+            && let Some(want) = span_fingerprint(cut)?
         {
             return Err(format!("the span of {fingerprint} is not {want}"));
         }
