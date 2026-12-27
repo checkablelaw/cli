@@ -51,6 +51,10 @@ For a single citation, `check law citation.json --cache proof --json` reports `c
 
 By default `check law` compares fingerprints with bytes, not labels or dates. For a run's folder, it checks the format of the rows, not the bytes behind them. No pass says what the law means or whether it applies to your case.
 
+For a single citation, `check law citation.json --source package --pin "$PIN"` checks the article, paragraph, edition, effective day and shown day against a local Source. Keep the SHA-256 fingerprint of `source.json` separately as `PIN` (`sha256:` plus 64 hex digits). Without `--pin`, the output identifies the package used but cannot tell you if someone replaced it. No cache or network fallback runs. Add `--json` for `source` and `checks.validity` alongside integrity.
+
+The dates describe the windows in this snapshot, not what someone saw in the past. A missing `shown` in the citation is reported separately from an unknown Source window. The BWB check also compares the XML parent, edition address, publisher hash when stated and edition caveats. Other registers rely on the Source's indexed labels and status. The check doesn't certify the package, authenticate a publisher or decide legal applicability. With `--source`, exit 0 means the checks agree, 1 a contradiction, 2 unusable input or package, and 3 insufficient evidence without a contradiction.
+
 `check register` doesn't show that the facts in an export are true. `check seal` doesn't check a seal's timestamp proof. [What a check proves](https://checkablelaw.org/docs/what-a-check-proves) covers every kind of file.
 
 ## Versions

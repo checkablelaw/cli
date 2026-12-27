@@ -1,15 +1,7 @@
 use checkable_seal::{Value, write};
-use checkable_vlrs::{Report, Status, Verdict};
+use checkable_vlrs::{Report, Status};
 use std::io::{self, Write};
 use std::process::ExitCode;
-
-fn status(verdict: Verdict) -> &'static str {
-    match verdict {
-        Verdict::Confirmed => "confirmed",
-        Verdict::Contradicted => "contradicted",
-        Verdict::Insufficient => "insufficient_evidence",
-    }
-}
 
 /// Why check could not run: a wrong command line, or a file it could not read.
 #[derive(Debug)]
@@ -56,7 +48,8 @@ impl Outcome {
 
     pub fn print(self, json: bool) -> ExitCode {
         let code = match &self {
-            Outcome::Checked { report, .. } if !report.passed() => ExitCode::from(1),
+            Outcome::Checked { report, .. } if report.failures() > 0 => ExitCode::from(1),
+            Outcome::Checked { report, .. } if !report.passed() => ExitCode::from(3),
             Outcome::Printed { err, code, .. } => {
                 let _ = write!(std::io::stderr().lock(), "{err}");
                 ExitCode::from(*code)
@@ -73,6 +66,9 @@ impl Outcome {
             Outcome::Text(text) | Outcome::Value { text, .. } => write!(out, "{text}")?,
             Outcome::Checked { kind, report, summary } => {
                 writeln!(out, "checking {kind}")?;
+                if let Some(pin) = &report.source {
+                    writeln!(out, "source: {pin}")?;
+                }
                 for line in &report.lines {
                     let status = match line.status {
                         Status::Note => "",
@@ -91,7 +87,7 @@ impl Outcome {
                         "{} / {}: {} ({})",
                         check.group,
                         check.claim,
-                        status(check.verdict).replace('_', " "),
+                        check.verdict.name().replace('_', " "),
                         check.reason.replace('_', " ")
                     )?;
                 }
@@ -141,21 +137,11 @@ impl Outcome {
             ("not_checkable".into(), Value::Number(report.skips().into())),
             ("lines".into(), Value::Array(lines)),
         ]);
+        if let Some(pin) = &report.source {
+            result.set("source", Value::str(pin));
+        }
         if !report.checks.is_empty() {
-            let mut groups = Value::Object(vec![]);
-            for check in &report.checks {
-                if !groups.has(check.group) {
-                    groups.set(check.group, Value::Object(vec![]));
-                }
-                groups.get_mut(check.group).unwrap().set(
-                    check.claim,
-                    Value::Object(vec![
-                        ("status".into(), Value::str(status(check.verdict))),
-                        ("reason".into(), Value::str(check.reason)),
-                    ]),
-                );
-            }
-            result.set("checks", groups);
+            result.set("checks", report.checks_json());
         }
         result
     }

@@ -32,6 +32,75 @@ fn scratch_dir(name: &str) -> PathBuf {
     dir
 }
 
+#[test]
+fn a_source_checks_the_unit_and_both_days_even_when_the_same_words_recur() {
+    use checkable_seal::{Fingerprint, Value, parse};
+    let dir = scratch_dir("validity");
+    let bytes = "A lamp shall not burn.";
+    let hash = Fingerprint::of(bytes.as_bytes());
+    let mut files = vec![];
+    let mut editions = vec![];
+    for (id, from, until) in [("a", "2024-01-01", "2024-09-30"), ("b", "2024-10-01", "2024-12-31")] {
+        let index = format!(
+            r#"{{"format":"checkablelaw.source-index/0.3-trial","work":"W","expression":"{id}","file":"{id}","units":[{{"article":"9","paragraph":"2","start":0,"end":22,"status":"current","repealed":false}}]}}"#
+        );
+        for (path, data) in [(id.to_string(), bytes), (format!("{id}.json"), index.as_str())] {
+            std::fs::write(dir.join(&path), data).unwrap();
+            files.push(format!(
+                r#"{{"path":"{path}","size":{},"sha256":"{}"}}"#,
+                data.len(),
+                Fingerprint::of(data.as_bytes()).hex()
+            ));
+        }
+        editions.push(format!(r#"{{"edition":"{id}","held":true,"file":{{"path":"{id}","size":22}},"index":"{id}.json","in_force":{{"from":"{from}","until":"{until}"}},"shown":{{"from":"2024-01-03"}}}}"#));
+    }
+    let manifest = format!(
+        r#"{{"contract":"checkablelaw.source-manifest/0.1","register":"TEST","jurisdiction":"xx","works":[{{"work":"W","publisher_manifest":{{"generated_at":"2025-01-01T00:00:00Z"}},"coverage":{{"from":"2024-01-01","until":"2024-12-31"}},"editions":[{}]}}],"files":[{}]}}"#,
+        editions.join(","),
+        files.join(",")
+    );
+    std::fs::write(dir.join("source.json"), &manifest).unwrap();
+    let pin = Fingerprint::of(manifest.as_bytes()).to_string();
+    let citation = format!(
+        r#"{{"register":"test","jurisdiction":"xx","regulation":"W","rendition":"a","unit":{{"kind":"article","number":"9","paragraph":"2"}},"fingerprint":"{hash}","span":{{"start":0,"end":22,"fingerprint":"{hash}"}},"publisher_url":"https://example.invalid/a","basis":"mechanical","as_of":"2024-09-30","as_known_on":"2024-01-03"}}"#
+    );
+    for (before, after, claim, expected, exit) in [
+        ("a", "a", "edition", "confirmed", 0),
+        ("2024-09-30", "2024-10-01", "as_of", "contradicted", 1),
+        ("2024-01-03", "2024-01-02", "as_known_on", "contradicted", 1),
+        ("\"9\"", "\"8\"", "article", "contradicted", 1),
+        ("\"2\"", "\"1\"", "paragraph", "contradicted", 1),
+        ("2024-09-30", "2025-01-01", "as_of", "insufficient_evidence", 3),
+    ] {
+        let path = scratch("validity.json", &citation.replace(before, after));
+        let out = check(&[
+            "law",
+            path.to_str().unwrap(),
+            "--source",
+            dir.to_str().unwrap(),
+            "--pin",
+            &pin,
+            "--json",
+        ]);
+        assert_eq!(out.status.code(), Some(exit), "{}", stdout(&out));
+        let json = parse(&out.stdout).unwrap();
+        assert_eq!(
+            json.at(&["checks", "validity", claim, "status"])
+                .and_then(Value::as_str),
+            Some(expected)
+        );
+        assert_eq!(
+            json.at(&["checks", "integrity", "passage", "status"])
+                .and_then(Value::as_str),
+            Some("confirmed")
+        );
+    }
+    let path = scratch("validity.json", &citation);
+    std::fs::write(dir.join("a.json"), "{}").unwrap();
+    let out = check(&["law", path.to_str().unwrap(), "--source", dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(2));
+}
+
 fn copy_standard(to: &Path) {
     copy_tree(&sibling("vlrs/schema"), &to.join("schema"));
     copy_tree(&sibling("vlrs/vectors"), &to.join("vectors"));

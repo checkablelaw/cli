@@ -56,6 +56,8 @@ What 'check law' takes:
 
 Options:
   --json             print one JSON object for machines
+  --source <dir>     compare a single citation with a built Source package, offline
+  --pin <sha256:...> require this fingerprint of source.json with --source
   --fetch            fetch the publisher's bytes that the cache lacks, at most 2 requests a second
   --cache <dir>      the publisher's bytes on disk (default: a standard's checker/cache, else
                      $XDG_CACHE_HOME/checkable or ~/.cache/checkable); check source keeps its cores in
@@ -71,6 +73,7 @@ check reads only the files it is given, and check source the folder you run it i
 --fetch, and to submit a finding or read a receipt. Those two need CHECK_TOKEN and CHECK_API_URL in the environment; there is no
 default address.
 Exit code 0 when everything checked passed, 1 when a check failed, 2 when check could not run.
+With --source, exit 3 means insufficient evidence and no contradiction.
 Checkable Law, the standards check implements: https://checkablelaw.org
 "
 );
@@ -83,6 +86,8 @@ pub struct Args {
     pub standard: Option<PathBuf>,
     pub from: Option<PathBuf>,
     pub package: Option<PathBuf>,
+    pub source: Option<PathBuf>,
+    pub pin: Option<String>,
     pub words: Vec<String>,
 }
 
@@ -108,6 +113,8 @@ fn parse(raw: impl Iterator<Item = OsString>) -> Result<Args, Usage> {
             "--standard" => args.standard = Some(path("--standard")?),
             "--from" => args.from = Some(path("--from")?),
             "--package" => args.package = Some(path("--package")?),
+            "--source" => args.source = Some(path("--source")?),
+            "--pin" => args.pin = Some(raw.next().ok_or_else(|| Usage("--pin needs a fingerprint".into()))?),
             flag if register::takes(flag) || finding::takes(flag) => args.words.push(word),
             flag if flag.starts_with("--") && !matches!(flag, "--help" | "--version" | "--supports") => {
                 return Err(Usage(format!("unknown option {flag}")));
@@ -155,6 +162,16 @@ fn run(args: &Args) -> Result<Outcome, Usage> {
         if given.is_some() && words.first() != Some(&"source") {
             return Err(Usage(format!("unknown option {option}")));
         }
+    }
+    if args.pin.is_some() && args.source.is_none() {
+        return Err(Usage("--pin needs --source".into()));
+    }
+    if args.source.is_some()
+        && (words.first() != Some(&"law") || args.fetch || args.cache.is_some() || args.standard.is_some())
+    {
+        return Err(Usage(
+            "--source takes one law citation without --fetch, --cache or --standard".into(),
+        ));
     }
     match words.as_slice() {
         [] | ["help", ..] => Ok(Outcome::text(HELP)),

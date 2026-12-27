@@ -9,6 +9,11 @@ use std::path::{Path, PathBuf};
 
 pub fn run(path: &str, args: &Args) -> Result<Outcome, Usage> {
     let path = Path::new(path);
+    if let Some(dir) = &args.source {
+        let bytes = std::fs::read(path).map_err(|e| Usage(format!("{}: {e}", path.display())))?;
+        let result = checkable_validity::compare(dir, args.pin.as_deref(), &bytes).map_err(Usage)?;
+        return Ok(Outcome::checked("a citation".into(), result.report, None));
+    }
     if path.is_dir() {
         if path.join("schema").is_dir() && path.join("vectors").is_dir() {
             return standard(path, args);

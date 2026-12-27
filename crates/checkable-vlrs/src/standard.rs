@@ -51,6 +51,7 @@ pub struct Report {
     pub vectors: usize,
     pub rows: Vec<Value>,
     pub checks: Vec<Check>,
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +59,16 @@ pub enum Verdict {
     Confirmed,
     Contradicted,
     Insufficient,
+}
+
+impl Verdict {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Confirmed => "confirmed",
+            Self::Contradicted => "contradicted",
+            Self::Insufficient => "insufficient_evidence",
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -69,6 +80,25 @@ pub struct Check {
 }
 
 impl Report {
+    pub fn checks_json(&self) -> Value {
+        let mut groups = Value::Object(vec![]);
+        for check in &self.checks {
+            if !groups.has(check.group) {
+                groups.set(check.group, Value::Object(vec![]));
+            }
+            if let Some(group) = groups.get_mut(check.group) {
+                group.set(
+                    check.claim,
+                    Value::Object(vec![
+                        ("status".into(), Value::str(check.verdict.name())),
+                        ("reason".into(), Value::str(check.reason)),
+                    ]),
+                );
+            }
+        }
+        groups
+    }
+
     pub fn report(&mut self, label: impl Into<String>, problems: Vec<String>) {
         let status = if problems.is_empty() { Status::Ok } else { Status::Fail };
         self.lines.push(Line {
@@ -100,6 +130,11 @@ impl Report {
     #[must_use]
     pub fn failures(&self) -> usize {
         self.lines.iter().filter(|l| l.status == Status::Fail).count()
+            + self
+                .checks
+                .iter()
+                .filter(|c| c.group != "integrity" && c.verdict == Verdict::Contradicted)
+                .count()
     }
 
     #[must_use]
@@ -114,7 +149,7 @@ impl Report {
 
     #[must_use]
     pub fn passed(&self) -> bool {
-        self.failures() == 0
+        self.failures() == 0 && (self.source.is_none() || self.skips() == 0)
     }
 }
 

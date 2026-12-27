@@ -26,6 +26,7 @@ libc 0.2.172	a5eab581f9c9c03f29e3edd4a4d4f850d748f2e9	https://github.com/rust-la
 libc 0.2.191	ccc2ff4aaab962f7fde7b8edda7379c045b1ca12	https://github.com/rust-lang/libc	-
 log 0.4.35	a46450ba763280c29d35b53aa8ad0ff1fc1d78d0	https://github.com/rust-lang/log	-
 memchr 2.7.4	8ad339524d857a2dd9e7231b497ed92aa0f5c334	https://github.com/BurntSushi/memchr	-
+memchr 2.8.4	9a179612d1a534ccd33546b9b21b44cc4ab3dfa6	https://github.com/BurntSushi/memchr	-
 miniz_oxide 0.8.8	f177ab233c9e38cec03f7b35b9e642246c893312	https://github.com/Frommi/miniz_oxide	-
 miniz_oxide 0.9.1	4e582392df3a739d2b0dfd2c537dc33e8942be38	https://github.com/Frommi/miniz_oxide	-
 object 0.36.7	5b66b69298f6198f9d5b5bb2a0b284b4d920a92c	https://github.com/gimli-rs/object	-
@@ -34,6 +35,7 @@ percent-encoding 2.3.2	91377f48bf35011d042aa5abef9e7f2a0a625aaa	https://github.c
 regex 1.13.2	4226f214c56e584304520adb9080bcc4c792390e	https://github.com/rust-lang/regex	-
 regex-automata 0.4.19	4226f214c56e584304520adb9080bcc4c792390e	https://github.com/rust-lang/regex	-
 regex-syntax 0.8.12	4226f214c56e584304520adb9080bcc4c792390e	https://github.com/rust-lang/regex	-
+roxmltree 0.21.3	0aa28fcc127d6a938e222830a6c90e4276bd3adf	https://github.com/RazrFalcon/roxmltree	-
 rustc-demangle 0.1.24	d43f6d58562319e93a492ac8ceb3fe258beefaf4	https://github.com/rust-lang/rustc-demangle	-
 rustls 0.23.48	caa8b108a545eebbb9e7425a501660f464389a82	https://github.com/rustls/rustls	LICENSE
 rustls-pki-types 1.16.0	26de75cf1eab9143c5a97faa1effca237b401b86	https://github.com/rustls/pki-types	-

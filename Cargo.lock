@@ -85,6 +85,7 @@ version = "0.2.0"
 dependencies = [
  "checkable-schema",
  "checkable-seal",
+ "checkable-validity",
  "checkable-vcrs",
  "checkable-vlrs",
  "serde",
@@ -104,6 +105,16 @@ dependencies = [
 name = "checkable-seal"
 version = "0.2.0"
 dependencies = [
+ "sha2",
+]
+
+[[package]]
+name = "checkable-validity"
+version = "0.2.0"
+dependencies = [
+ "checkable-seal",
+ "checkable-vlrs",
+ "roxmltree",
  "sha2",
 ]
 
@@ -397,6 +408,15 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
