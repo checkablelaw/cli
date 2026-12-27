@@ -12,6 +12,8 @@ Checkable CLI 0.4.0 is under the Apache License 2.0. The bundled guides carry th
 
 ## Use
 
+Run `check` for shortcuts. In an interactive terminal with enough room, the logo turns until you press a key. Ctrl-C exits immediately. `check --version` shows a still logo and returns immediately. Set `NO_COLOR=1` for text only.
+
 `check --help` lists the commands. Use `check source build --help` for a specific command or `check --supports --json` for the command tree and options. `check docs` lists the offline guides. `check docs building-a-source` and the MCP tool `read_docs` with topic `building-a-source` read the same revision.
 
 In a terminal, `check docs` renders the guide and turns links to other sections into commands you can copy. For a single citation, `check law` groups the results by check: ✓ confirmed, ✗ contradicted, ? insufficient evidence. Set `NO_COLOR=1` to keep the layout without colour. Use `--raw` or redirect the output for the original Markdown or plain report. Use `--json` for scripts.

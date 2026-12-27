@@ -7,6 +7,7 @@
 - `check source install --from` refuses to overwrite a changed cached core (`cached_core_mismatch`, exit 1). Use a fresh cache. Concurrent installs accept an existing file only after verifying its fingerprint.
 
 **Added**
+- In an interactive terminal with enough room, `check` animates the logo until a keypress. `check --version` shows a still logo. Set `NO_COLOR=1` to skip both.
 - For one citation, `check law --json` distinguishes a missing cache entry, a download with different bytes and different bytes stored under the cited fingerprint. The diagnosis explains what to do without changing either integrity verdict.
 - `check source test` and `build` distinguish a missing lock, a changed input and a busy destination. `--json` gives separate diagnostics and warnings, recovery steps and guide references. A successful build reports the pin of each package.
 - `check docs` and MCP `read_docs` read the same offline guides. `check --supports --json` describes the command tree. `check source build --help` shows just that command.

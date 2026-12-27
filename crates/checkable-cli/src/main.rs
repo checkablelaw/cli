@@ -86,9 +86,11 @@ fn run(args: &Args) -> Result<Outcome, Usage> {
         return Err(Usage("--raw goes with check docs or check law".into()));
     }
     if matches!(words.as_slice(), [] | ["--version"])
+        && std::env::args_os().len() == words.len() + 1
+        && std::env::var_os("CI").is_none()
         && let Some(screen) = terminal::Screen::detect(args)
     {
-        return Ok(Outcome::Text(screen.welcome(words.is_empty())));
+        return Ok(screen.welcome(words.is_empty()));
     }
     if asked("--help") || words.is_empty() || words.first() == Some(&"help") {
         return commands::help(&words, args.json);

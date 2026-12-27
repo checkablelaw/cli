@@ -1,3 +1,5 @@
+mod globe;
+
 use crate::{Args, output::Outcome, source::Issue};
 use checkable_seal::Value;
 use checkable_vlrs::{Report, Status, Verdict};
@@ -48,24 +50,35 @@ impl Screen {
         })
     }
 
-    pub fn welcome(&self, start: bool) -> String {
+    pub fn welcome(&self, start: bool) -> Outcome {
+        let help = if start { self.shortcuts() } else { String::new() };
+        let plain = self.heading() + &help;
+        if self.color {
+            globe::show(self, start, plain, &help)
+        } else {
+            Outcome::Text(plain)
+        }
+    }
+
+    fn heading(&self) -> String {
         let name = self.style("1", "Checkable Law");
         let version = format!("check {}", env!("CARGO_PKG_VERSION"));
         let separator = if self.width >= 26 { "  " } else { "\n" };
-        let mut out = format!("{name}{separator}{version}\n");
-        if start {
-            out.push('\n');
-            for (command, action) in [
-                ("check docs first-check", "Try a real citation"),
-                ("check source --help", "Test or build a Source"),
-                ("check docs", "Browse offline guides"),
-                ("check --help", "See all commands"),
-            ] {
-                if self.width >= 47 {
-                    let _ = writeln!(out, "{}{}", self.style("36", &format!("{command:<25}")), action);
-                } else {
-                    let _ = writeln!(out, "{}\n{}", self.style("36", command), self.wrap("  ", action));
-                }
+        format!("{name}{separator}{version}\n")
+    }
+
+    fn shortcuts(&self) -> String {
+        let mut out = String::from("\n");
+        for (command, action) in [
+            ("check docs first-check", "Try a real citation"),
+            ("check source --help", "Test or build a Source"),
+            ("check docs", "Browse offline guides"),
+            ("check --help", "See all commands"),
+        ] {
+            if self.width >= 47 {
+                let _ = writeln!(out, "{}{}", self.style("36", &format!("{command:<25}")), action);
+            } else {
+                let _ = writeln!(out, "{}\n{}", self.style("36", command), self.wrap("  ", action));
             }
         }
         out
