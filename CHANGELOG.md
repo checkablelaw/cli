@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.5.0-datasets.2]
 
 `check source init NAME` creates and tests a Source with one dataset in `datasets/NAME/`. Use `--package datasets/NAME` to select it for restore, test, reader or build. JSON keeps identical warnings from different datasets separate. Empty and repeated selectors now exit 2.
 
