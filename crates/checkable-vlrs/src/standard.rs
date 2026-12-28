@@ -187,6 +187,11 @@ impl<'a> Vectors<'a> {
         }
     }
 
+    /// A local Source can supply a document even when the citation omits its optional URL.
+    pub fn bind_document(&mut self, fingerprint: &str, path: &str) {
+        self.documents.insert(fingerprint.to_owned(), path.to_owned());
+    }
+
     /// Reports whether the version at `path` in `doc` is the version checked against (core 9). The schemas accept any
     /// version's number, so this line is what fails a file made under another. A file that names no version, where its
     /// schema allows that, names no other one and gets no line.

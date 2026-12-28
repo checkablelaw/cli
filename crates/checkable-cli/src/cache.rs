@@ -15,7 +15,7 @@ pub fn default_dir() -> PathBuf {
 
 /// The User-Agent `--fetch` sends: `CHECK_USER_AGENT` whenever it is set, even to nothing.
 #[cfg(any(feature = "fetch", test))]
-fn user_agent(set: Option<String>) -> String {
+pub(crate) fn user_agent(set: Option<String>) -> String {
     set.unwrap_or_else(|| format!("check/{} (+https://checkablelaw.org)", env!("CARGO_PKG_VERSION")))
 }
 

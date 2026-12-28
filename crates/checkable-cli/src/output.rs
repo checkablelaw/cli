@@ -116,7 +116,7 @@ impl Outcome {
                     )?;
                 }
                 if let Some(issue) = issue {
-                    write!(out, "{}", issue.render(false, None))?;
+                    write!(out, "{}", issue.render(None))?;
                 }
                 if let Some(summary) = summary {
                     writeln!(out, "{summary}")?;

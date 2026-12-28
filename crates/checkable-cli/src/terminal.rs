@@ -122,6 +122,12 @@ impl Screen {
                 }
             }
         }
+        let label_width = if report.checks.iter().any(|c| c.claim == "as_of") {
+            31
+        } else {
+            23
+        };
+        let detail_column = 15 + label_width;
         for (group, heading) in [
             ("validity", "Validity"),
             ("integrity", "Integrity"),
@@ -144,9 +150,10 @@ impl Screen {
                     Verdict::Insufficient => ("1;33", "?"),
                 };
                 let label = match check.claim {
-                    "as_of" => "In force on",
+                    "as_of" => "Edition in force on",
                     "as_known_on" => "As known on",
                     "unit_status" => "Unit status",
+                    "publisher_url" => "Publisher URL",
                     "bwb-lids-v1" => "Quotation",
                     other => other,
                 };
@@ -157,7 +164,12 @@ impl Screen {
                     && day.len() == 10
                     && day.bytes().all(|c| c.is_ascii_digit() || c == b'-')
                 {
-                    let _ = write!(label, " {day}");
+                    let separator = if label.len() + 4 + day.len() > self.width {
+                        "\n   "
+                    } else {
+                        " "
+                    };
+                    let _ = write!(label, "{separator}{day}");
                 }
                 let reason = match check.reason {
                     "outside_knowledge" => "Outside the Source’s coverage",
@@ -169,6 +181,14 @@ impl Screen {
                     "label_differs" => "Label differs",
                     "whole_article" => "Whole article cited",
                     "marked_current" => "Marked current in the Source",
+                    "matches_source_sha512" => "Matches the Source’s SHA-512 entry",
+                    "differs_from_source_sha512" => "Differs from the Source’s SHA-512 entry",
+                    "source_sha512_unavailable" => "No usable SHA-512 in the Source",
+                    "hash_algorithm_not_checked" => "Only SHA-512 can be compared",
+                    "matches_recorded_retrieval_url" => "Matches the recorded download URL",
+                    "differs_from_recorded_retrieval_url" => "Differs from the recorded download URL",
+                    "retrieval_url_unavailable" => "No unique download URL for these bytes",
+                    "matches_bwb_edition_address" => "Matches the BWB edition URL",
                     "no_unique_whole_bwb_article" => "No single whole BWB article to compare",
                     "document_unavailable" => "Document unavailable",
                     "paragraph_count_differs" => "Paragraph count differs",
@@ -183,9 +203,9 @@ impl Screen {
                 let row = if wide {
                     let name = if i == 0 { heading } else { "" };
                     let prefix = self.style("1", &format!("{name:<11}"));
-                    let detail = textwrap::fill(reason, textwrap::Options::new(self.width - 38))
-                        .replace('\n', &format!("\n{:38}", ""));
-                    format!("{prefix}{mark}  {label:<23} {detail}")
+                    let detail = textwrap::fill(reason, textwrap::Options::new(self.width - detail_column))
+                        .replace('\n', &format!("\n{:detail_column$}", ""));
+                    format!("{prefix}{mark}  {label:<label_width$} {detail}")
                 } else {
                     format!("{mark}  {label}\n{}", self.wrap("   ", reason))
                 };
@@ -255,10 +275,16 @@ mod tests {
 
     #[test]
     fn unresolved_date_stays_visible_without_colour() {
-        let citation = checkable_seal::parse(br#"{"as_known_on":"2026-12-27"}"#).unwrap();
+        let citation = checkable_seal::parse(br#"{"as_of":"2024-01-01","as_known_on":"2026-12-27"}"#).unwrap();
         let report = Report {
             source: Some("sha256:example".into()),
             checks: vec![
+                Check {
+                    group: "validity",
+                    claim: "as_of",
+                    verdict: Verdict::Confirmed,
+                    reason: "inside_edition_window",
+                },
                 Check {
                     group: "validity",
                     claim: "article",
@@ -281,6 +307,7 @@ mod tests {
             };
             assert_eq!(code, 3);
             assert!(out.contains("Insufficient evidence") && !out.contains('\x1b'));
+            assert!(out.replace("\n   ", " ").contains("Edition in force on 2024-01-01"));
             assert!(out.find("?  As known on 2026-12-27").unwrap() < out.find("✓  Article").unwrap());
             assert!(out.contains("sha256:example"));
         }

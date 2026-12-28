@@ -3462,6 +3462,9 @@ Copyright 2014-2015 The Rust Project Developers. See the COPYRIGHT
 Copyright 2015 The Rust Project Developers. See the COPYRIGHT
 
 ================================================================================
+  jiff 1.1.1: COPYING
+  jiff-core 1.1.1: COPYING
+  jiff-tzdb 1.0.0: COPYING
   memchr 2.8.4: COPYING
   memchr 2.7.4: COPYING
 ================================================================================
@@ -3471,6 +3474,9 @@ This project is dual-licensed under the Unlicense and MIT licenses.
 You may use this code under the terms of either license.
 
 ================================================================================
+  jiff 1.1.1: LICENSE-MIT
+  jiff-core 1.1.1: LICENSE-MIT
+  jiff-tzdb 1.0.0: LICENSE-MIT
   memchr 2.8.4: LICENSE-MIT
   memchr 2.7.4: LICENSE-MIT
 ================================================================================
@@ -3498,6 +3504,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
+  jiff 1.1.1: UNLICENSE
+  jiff-core 1.1.1: UNLICENSE
+  jiff-tzdb 1.0.0: UNLICENSE
   memchr 2.8.4: UNLICENSE
   memchr 2.7.4: UNLICENSE
 ================================================================================

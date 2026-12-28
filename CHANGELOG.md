@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+`check source init NAME` creates and tests a Source with one dataset in `datasets/NAME/`. Use `--package datasets/NAME` to select it for restore, test, reader or build. JSON keeps identical warnings from different datasets separate. Empty and repeated selectors now exit 2.
+
+`check source test` and `check source build` now report conflicting dates, missing rights evidence and unreviewed checks in `warnings` even with older cores. Warnings preserve the core’s message and do not block a build.
+
+`check law --source` now compares optional publisher claims with the local Source. For an otherwise passing EXAMPLIA citation, these exit codes change from the `5717ed3` trial:
+
+| Citation | Before | Now |
+|---|---:|---:|
+| `publisher_url` differs from the recorded download URL | 0 | 3 |
+| `publisher_hash` states a different SHA-512 from the edition’s `file.publisher_sha512` | 0 | 1 |
+| `publisher_hash` uses SHA-256 or MD5 | 0 | 3 |
+| No `publisher_url`, with or without `publisher_hash` | 1 | 0 |
+| Only `publisher_hash` omitted | 0 | 0 |
+
+For Dutch BWB citations, a `publisher_hash` algorithm other than SHA-512 now gives exit 3 instead of 1. Omitting `publisher_url` now gives 0 instead of 1. A different SHA-512 from the package record still gives 1, but `checks.validity.publisher_hash.reason` changed from `publisher_hash_differs` to `differs_from_source_sha512`.
+
+Outside BWB, an otherwise passing citation now gives 3 instead of 0 if it states a SHA-512 and the edition has none to compare. The same applies to a stated `publisher_url` when `source.json` does not list `inputs/retrieval.toml`, the TOML cannot be parsed or no single record ties a URL to the edition’s bytes. If `source.json` lists the file but it is missing, unreadable or differs from its listed size or digest, the check cannot run (exit 2).
+
+Scripts should distinguish a contradiction (1) from insufficient evidence (3). Invalid input still exits 2. With `--json`, read `checks.validity.publisher_url` and `checks.validity.publisher_hash` when present. A matching URL confirms only the recorded address. If the Source’s publisher SHA-512 differs from the document bytes, EXAMPLIA reports a note, not a contradiction. Document and passage fingerprints are checked separately.
+
+Outside a matching Dutch BWB work, `windows_as_stated_now` is not checked. The terminal, `--raw` and `--json` (`lines` entry with status `note`) now say so. Exit 0 does not mean this warning was verified. Scripts that require verification should look for `checks.validity.windows_as_stated_now.status` equal to `confirmed`.
+
+- BWB citations dated on the manifest's generation day use the exact generation instant. For earlier generations the CLI extends the current EU summer-time rule backwards. A different knowledge date before 1996 or an unavailable calendar day gives insufficient evidence, separately from a date beyond the manifest's knowledge.
+- `check law --source` reports `checks.validity.windows_as_stated_now` for Dutch BWB works. When the knowledge date precedes the manifest read day, a missing, incorrect or repeated warning now contradicts the citation (exit 1 instead of 0). An unconfirmed edition or an unknown, impossible or premature read day gives insufficient evidence (exit 3 if nothing contradicts the citation). A single correct warning is also accepted on the read day.
+
 ## [0.4.0]
 
 **Changed**

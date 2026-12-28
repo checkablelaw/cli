@@ -54,6 +54,17 @@ fn a_source_checks_the_unit_and_both_days_even_when_the_same_words_recur() {
         }
         editions.push(format!(r#"{{"edition":"{id}","held":true,"file":{{"path":"{id}","size":22}},"index":"{id}.json","in_force":{{"from":"{from}","until":"{until}"}},"shown":{{"from":"2024-01-03"}}}}"#));
     }
+    let retrieval = format!(
+        "[[files]]\npath='a'\nurl='https://example.invalid/a'\nbytes=22\nsha256='{}'\n",
+        hash.hex()
+    );
+    std::fs::create_dir(dir.join("inputs")).unwrap();
+    std::fs::write(dir.join("inputs/retrieval.toml"), &retrieval).unwrap();
+    files.push(format!(
+        r#"{{"path":"inputs/retrieval.toml","size":{},"sha256":"{}"}}"#,
+        retrieval.len(),
+        Fingerprint::of(retrieval.as_bytes()).hex()
+    ));
     let manifest = format!(
         r#"{{"contract":"checkablelaw.source-manifest/0.1","register":"TEST","jurisdiction":"xx","works":[{{"work":"W","publisher_manifest":{{"generated_at":"2025-01-01T00:00:00Z"}},"coverage":{{"from":"2024-01-01","until":"2024-12-31"}},"editions":[{}]}}],"files":[{}]}}"#,
         editions.join(","),
@@ -66,8 +77,10 @@ fn a_source_checks_the_unit_and_both_days_even_when_the_same_words_recur() {
     );
     for (before, after, claim, expected, exit) in [
         ("a", "a", "edition", "confirmed", 0),
+        ("invalid/a", "invalid/b", "publisher_url", "insufficient_evidence", 3),
         ("2024-09-30", "2024-10-01", "as_of", "contradicted", 1),
         ("2024-01-03", "2024-01-02", "as_known_on", "contradicted", 1),
+        ("2024-01-03", "2025-01-01", "as_known_on", "confirmed", 0),
         ("\"9\"", "\"8\"", "article", "contradicted", 1),
         ("\"2\"", "\"1\"", "paragraph", "contradicted", 1),
         ("2024-09-30", "2025-01-01", "as_of", "insufficient_evidence", 3),
@@ -84,6 +97,14 @@ fn a_source_checks_the_unit_and_both_days_even_when_the_same_words_recur() {
         ]);
         assert_eq!(out.status.code(), Some(exit), "{}", stdout(&out));
         let json = parse(&out.stdout).unwrap();
+        assert!(json.at(&["checks", "validity", "windows_as_stated_now"]).is_none());
+        assert!(json.get("lines").and_then(Value::as_array).unwrap().iter().any(|line| {
+            line.get("status").and_then(Value::as_str) == Some("note")
+                && line
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s.contains("windows_as_stated_now: not checked"))
+        }));
         assert_eq!(
             json.at(&["checks", "validity", claim, "status"])
                 .and_then(Value::as_str),
@@ -94,6 +115,56 @@ fn a_source_checks_the_unit_and_both_days_even_when_the_same_words_recur() {
                 .and_then(Value::as_str),
             Some("confirmed")
         );
+    }
+    let stated = "afeb1840747546f9c4c741edace5c7d508671da9321ff6f9d8881042ae80e2745d8285487dee3275fc5045bd541a0aa689bd5cf4db7ad008ebd44f6b9bcc264a";
+    let zeros = "0".repeat(128);
+    for (source, cited, status, exit) in [
+        (None, Some(stated), "insufficient_evidence", 3),
+        (Some(stated), Some(&zeros), "contradicted", 1),
+        (Some(stated), Some(stated), "confirmed", 0),
+        (Some(zeros.as_str()), Some(zeros.as_str()), "confirmed", 0),
+        (None, None, "", 0),
+    ] {
+        let mut doc = parse(citation.as_bytes()).unwrap();
+        doc.remove("publisher_url");
+        if let Some(value) = cited {
+            doc.set(
+                "publisher_hash",
+                parse(format!(r#"{{"algorithm":"sha512","value":"{value}"}}"#).as_bytes()).unwrap(),
+            );
+        }
+        let package = source.map_or_else(
+            || manifest.clone(),
+            |s| manifest.replace("\"size\":22}", &format!(r#""size":22,"publisher_sha512":"{s}"}}"#)),
+        );
+        std::fs::write(dir.join("source.json"), package).unwrap();
+        let path = scratch("validity.json", &checkable_seal::write(&doc));
+        let out = check(&[
+            "law",
+            path.to_str().unwrap(),
+            "--source",
+            dir.to_str().unwrap(),
+            "--json",
+        ]);
+        assert_eq!(out.status.code(), Some(exit), "{}", stdout(&out));
+        let json = parse(&out.stdout).unwrap();
+        assert_eq!(
+            json.at(&["checks", "validity", "publisher_hash", "status"])
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            status
+        );
+        assert_eq!(
+            stdout(&out).contains("differs from the document bytes"),
+            source == Some(zeros.as_str())
+        );
+        for claim in ["document", "passage"] {
+            assert_eq!(
+                json.at(&["checks", "integrity", claim, "status"])
+                    .and_then(Value::as_str),
+                Some("confirmed")
+            );
+        }
     }
     let path = scratch("validity.json", &citation);
     std::fs::write(dir.join("a.json"), "{}").unwrap();
@@ -129,7 +200,9 @@ fn a_current_xml_mark_does_not_supply_the_status_missing_from_an_old_index() {
             index.len(),
             Fingerprint::of(index.as_bytes()).hex()
         );
-        std::fs::write(dir.join("source.json"), manifest).unwrap();
+        let source = dir.join("source.json");
+        let dated = |day: &str| manifest.replace("\"generated_at\"", &format!(r#""retrieved":"{day}","generated_at""#));
+        std::fs::write(&source, dated("2026-12-25")).unwrap();
         let out = check(&[
             "law",
             path.to_str().unwrap(),
@@ -142,6 +215,7 @@ fn a_current_xml_mark_does_not_supply_the_status_missing_from_an_old_index() {
             ("unit_status", status),
             ("edition", "confirmed"),
             ("as_known_on", "confirmed"),
+            ("windows_as_stated_now", "confirmed"),
         ] {
             assert_eq!(
                 json.at(&["checks", "validity", claim, "status"])
@@ -152,6 +226,105 @@ fn a_current_xml_mark_does_not_supply_the_status_missing_from_an_old_index() {
             );
         }
         assert_eq!(out.status.code(), Some(exit));
+        if version == 4 {
+            let warning = r#"{"kind":"windows_as_stated_now","manifest_read_on":"2026-12-26"}"#;
+            for (stamp, read, known, code, reason) in [
+                (
+                    "2026-12-25T23:30:00+00:00",
+                    "2026-12-25",
+                    "2026-12-25",
+                    3,
+                    "manifest_read_day_unknown",
+                ),
+                (
+                    "2026-12-25T23:30:00+00:00",
+                    "2026-12-26",
+                    "2026-12-26",
+                    0,
+                    "warning_not_required",
+                ),
+                (
+                    "2026-12-25T23:30:00+00:00",
+                    "2026-12-26",
+                    "2026-12-27",
+                    3,
+                    "outside_knowledge",
+                ),
+                (
+                    "9999-12-31T23:30:00+00:00",
+                    "9999-12-31",
+                    "2026-12-26",
+                    3,
+                    "manifest_calendar_day_unknown",
+                ),
+                (
+                    "1995-09-25T22:30:00+00:00",
+                    "1995-09-26",
+                    "1995-09-26",
+                    0,
+                    "warning_not_required",
+                ),
+                (
+                    "1995-09-25T22:30:00+00:00",
+                    "1995-09-26",
+                    "1995-09-25",
+                    3,
+                    "as_known_on_out_of_range",
+                ),
+            ] {
+                std::fs::write(
+                    &source,
+                    dated(read)
+                        .replace("2026-12-25T06:03:44+01:00", stamp)
+                        .replace(r#""shown":{"from":"2024-01-01""#, r#""shown":{"from":"1899-01-01""#),
+                )
+                .unwrap();
+                std::fs::write(&path, citation.replace("2026-12-25", known)).unwrap();
+                let out = check(&[
+                    "law",
+                    path.to_str().unwrap(),
+                    "--source",
+                    dir.to_str().unwrap(),
+                    "--json",
+                ]);
+                assert_eq!(out.status.code(), Some(code), "{}", stdout(&out));
+                assert!(stdout(&out).contains(reason));
+            }
+            for (day, warnings, expected, code) in [
+                ("2026-12-26", warning.to_owned(), "confirmed", 0),
+                ("2026-12-26", String::new(), "contradicted", 1),
+                ("2026-12-27", warning.to_owned(), "contradicted", 1),
+                ("2026-12-26", format!("{warning},{warning}"), "contradicted", 1),
+                ("2026-12-25", warning.replace("26\"", "25\""), "confirmed", 0),
+                ("2026-12-24", String::new(), "insufficient_evidence", 3),
+                ("2027-02-30", String::new(), "insufficient_evidence", 3),
+                ("", String::new(), "insufficient_evidence", 3),
+            ] {
+                std::fs::write(&source, if day.is_empty() { manifest.clone() } else { dated(day) }).unwrap();
+                let input = if warnings.is_empty() {
+                    citation.clone()
+                } else {
+                    format!(r#"{},"caveats":[{warnings}]}}"#, &citation[..citation.len() - 1])
+                };
+                std::fs::write(&path, input).unwrap();
+                let out = check(&[
+                    "law",
+                    path.to_str().unwrap(),
+                    "--source",
+                    dir.to_str().unwrap(),
+                    "--json",
+                ]);
+                let json = parse(&out.stdout).unwrap();
+                assert_eq!(
+                    json.at(&["checks", "validity", "windows_as_stated_now", "status"])
+                        .and_then(Value::as_str),
+                    Some(expected),
+                    "{}",
+                    stdout(&out)
+                );
+                assert_eq!(out.status.code(), Some(code));
+            }
+        }
     }
 }
 
@@ -232,7 +405,7 @@ fn a_row_with_a_number_past_the_largest_double_is_not_json() {
             "{number}: {}",
             stdout(&out)
         );
-        same_as_checker_run(Some(&dir));
+        same_as_checker_run("not-finite", Some(&dir));
     }
 }
 
@@ -254,58 +427,31 @@ fn a_run_with_no_faults_passes_its_faults_file() {
     );
 }
 
-/// Runs the standard's own checker, `checker/run`, on `folder`, or on the standard itself, and `check law` on the
-/// same folder, and holds the two outputs and exit codes equal: `check` names the folder of a standard on one line
-/// of its own first. `None` where `checker/run` can't run, after saying why on stderr.
-fn same_as_checker_run(folder: Option<&Path>) -> Option<Output> {
-    let (ours, python) = beside_checker_run(folder)?;
+/// The exit codes and stdout digests came from VLRS checker/run at 5ae1cacf, never from check.
+fn compare(case: &str, out: &Output, text: &str) {
+    let digest = checkable_seal::Fingerprint::of(text.as_bytes()).hex();
+    let expected = include_str!("checker-run.txt")
+        .lines()
+        .find(|s| s.split_once(' ').unwrap().0 == case)
+        .unwrap();
+    assert_eq!(
+        format!("{case} {} {digest}", out.status.code().unwrap()),
+        expected,
+        "{text}"
+    );
+}
+
+fn same_as_checker_run(case: &str, folder: Option<&Path>) -> Output {
     let standard = sibling("vlrs");
+    let ours = check(&["law", folder.unwrap_or(&standard).to_str().unwrap()]);
     let mut printed = stdout(&ours);
     if folder.is_none() {
         let first = printed.find('\n').map_or(printed.len(), |at| at + 1);
         assert!(printed.starts_with("checking a standard's folder, "), "{printed}");
         printed.replace_range(..first, "");
     }
-    let shown = folder.unwrap_or(&standard).display();
-    assert_eq!(
-        printed,
-        stdout(&python),
-        "{shown}: {}",
-        String::from_utf8_lossy(&python.stderr)
-    );
-    assert_eq!(ours.status.code(), python.status.code(), "{shown}");
-    Some(ours)
-}
-
-/// `check law` and `checker/run` on `folder`, or on the standard itself: `None` where `checker/run` can't run, after
-/// saying why on stderr.
-fn beside_checker_run(folder: Option<&Path>) -> Option<(Output, Output)> {
-    use std::io::Write as _;
-    let run = sibling("vlrs/checker/run");
-    // Written to stderr directly, since the test harness captures eprintln! of a passing test.
-    let skip = |why: &str| {
-        let _ = writeln!(std::io::stderr(), "SKIPPED the comparison with checker/run: {why}");
-    };
-    let Some(venv) = std::env::var_os("VLRS_VENV") else {
-        skip("set VLRS_VENV to a Python venv that has jsonschema");
-        return None;
-    };
-    if !run.is_file() {
-        skip(&format!("{} is absent", run.display()));
-        return None;
-    }
-    if !Path::new(&venv).join("bin/python").is_file() {
-        skip(&format!("VLRS_VENV has no bin/python: {}", Path::new(&venv).display()));
-        return None;
-    }
-    let python = Command::new(&run)
-        .args(folder)
-        .env("VLRS_VENV", &venv)
-        .output()
-        .expect("checker/run runs");
-    let standard = sibling("vlrs");
-    let ours = check(&["law", folder.unwrap_or(&standard).to_str().unwrap()]);
-    Some((ours, python))
+    compare(case, &ours, &printed);
+    ours
 }
 
 #[test]
@@ -318,12 +464,10 @@ fn every_folder_checker_run_reads_gets_from_check_what_it_gets_from_checker_run(
         "examples/level-2",
         "examples/level-3",
     ];
-    let Some(standard) = same_as_checker_run(None) else {
-        return;
-    };
+    let standard = same_as_checker_run("cache", None);
     assert_eq!(standard.status.code(), Some(0), "{}", stdout(&standard));
     for folder in folders {
-        let ours = same_as_checker_run(Some(&sibling("vlrs").join(folder))).unwrap();
+        let ours = same_as_checker_run(folder.rsplit('/').next().unwrap(), Some(&sibling("vlrs").join(folder)));
         assert_eq!(ours.status.code(), Some(0), "{folder}: {}", stdout(&ours));
     }
 }
@@ -371,9 +515,7 @@ fn every_row_vector_breaks_the_same_rules_in_check_and_in_checker_run() {
             .collect();
         let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
         let dir = example_run_with(&format!("rows-{stem}"), &[("results/faults.jsonl", rows)]);
-        let Some(ours) = same_as_checker_run(Some(&dir)) else {
-            return;
-        };
+        let ours = same_as_checker_run(&format!("rows-{stem}"), Some(&dir));
         let mut wanted = fails.clone();
         wanted.sort_unstable();
         assert_eq!(broken_rules(&stdout(&ours)), wanted, "{stem}: {}", stdout(&ours));
@@ -519,9 +661,7 @@ fn a_reference_seeded_to_break_each_rule_fails_it_in_check_and_in_checker_run() 
             &format!("seed-{i}"),
             &[("results/faults.jsonl", &[]), ("results/references.jsonl", &rows)],
         );
-        let Some(ours) = same_as_checker_run(Some(&dir)) else {
-            return;
-        };
+        let ours = same_as_checker_run(&format!("seed-{i}"), Some(&dir));
         let out = stdout(&ours);
         assert_eq!(ours.status.code(), Some(1), "rule {rule}, {what}: {out}");
         assert_eq!(broken_rules(&out), [rule], "rule {rule}, {what}: {out}");
@@ -563,30 +703,27 @@ fn the_dutch_run_named_beta_2_fails_rule_11_for_a_reference_read_by_no_one() {
             .join("\n")
     };
     // The whole outputs differ: rows of this run fail the draft's schemas, and check words a schema error its own way.
-    let first = |change: &dyn Fn(&mut Value)| -> Option<String> {
+    let first = |case: &str, change: &dyn Fn(&mut Value)| {
         rewrite("results/references.jsonl", &|i, r| {
             if i == 0 {
                 change(r);
             }
         });
-        let (ours, python) = beside_checker_run(Some(&dir))?;
-        assert_eq!(line_1(&ours), line_1(&python));
-        Some(line_1(&ours))
+        let ours = check(&["law", dir.to_str().unwrap()]);
+        let lines = line_1(&ours);
+        compare(case, &ours, &lines);
+        lines
     };
     let read = |r: &mut Value| r.at_mut(&["resolution"]).unwrap().set("basis", Value::str("reading"));
-    let Some(none): Option<String> = first(&read) else {
-        return;
-    };
+    let none = first("nl-beta-2", &read);
     assert_eq!(
         none,
         "FAIL results/references.jsonl line 1 meets the rules of 10.5\n    rule 11: basis reading, asserted register, without read_by"
     );
-    let by_model: Option<String> = first(&|r| r.set("read_by", checkable_seal::parse(br#"{"kind":"model"}"#).unwrap()));
-    assert!(
-        by_model
-            .unwrap()
-            .starts_with("ok   results/references.jsonl line 1 meets the rules of 10.5")
-    );
+    let by_model = first("by-model", &|r| {
+        r.set("read_by", checkable_seal::parse(br#"{"kind":"model"}"#).unwrap())
+    });
+    assert!(by_model.starts_with("ok   results/references.jsonl line 1 meets the rules of 10.5"));
 }
 
 #[test]
