@@ -1132,6 +1132,53 @@ fn an_update_writes_through_no_link_out_of_the_source() {
     }
 }
 
+/// No two files change in one step. A check that is killed between them leaves the new lock with the old workflow,
+/// beside the file it was still writing, and the next update has to say so and finish.
+#[test]
+fn an_update_finishes_one_that_was_killed_and_says_so() {
+    let (old, new) = ("b1".repeat(20), "c2".repeat(20));
+    let parts = [".Source.lock.part", ".source-check.yml.part"];
+    let stopped = "An earlier check source update was stopped before it finished";
+
+    let desk = with_workflow("update-killed-between", Some(&caller(&old)));
+    let next = desk.release("1.1.0", &CORE.replace("LINE", "two"));
+    name_workflow(&next, &new);
+    let update = ["update", "--from", next.to_str().unwrap()];
+    fs::copy(next.join("Source.lock"), desk.source.join("Source.lock")).unwrap();
+    fs::write(desk.source.join(parts[1]), caller(&new)).unwrap();
+    let said = desk.passes(&update);
+    assert!(said.starts_with(stopped) && said.contains(parts[1]), "{said}");
+    assert!(!said.contains(parts[0]), "{said}");
+    assert!(
+        said.contains(&format!("{WORKFLOW}: checkablelaw/actions {old} is now {new}\n")),
+        "{said}"
+    );
+    assert_eq!(fs::read_to_string(desk.source.join(WORKFLOW)).unwrap(), caller(&new));
+    assert!(!desk.source.join(parts[1]).exists());
+    assert!(!desk.passes(&update).contains(stopped));
+
+    // Killed before either file changed: the Source is whole, and only what was being written is in the way.
+    for version in ["1.0.0", "1.1.0"] {
+        let desk = with_workflow(&format!("update-killed-before-{version}"), Some(&caller(&old)));
+        name_workflow(&desk.release("1.1.0", &CORE.replace("LINE", "two")), &new);
+        let release = desk.root.join(format!("source-core-{version}"));
+        for part in parts {
+            fs::write(desk.source.join(part), "half").unwrap();
+        }
+        let said = desk.passes(&["update", "--from", release.to_str().unwrap()]);
+        assert!(
+            said.starts_with(stopped) && parts.iter().all(|part| said.contains(part)),
+            "{version}: {said}"
+        );
+        assert!(parts.iter().all(|part| !desk.source.join(part).exists()), "{version}");
+        assert_eq!(
+            fs::read(desk.source.join("Source.lock")).unwrap(),
+            fs::read(release.join("Source.lock")).unwrap(),
+            "{version}"
+        );
+    }
+}
+
 #[test]
 fn a_release_whose_named_workflow_cannot_be_trusted_changes_nothing() {
     let (old, new) = ("b1".repeat(20), "c2".repeat(20));

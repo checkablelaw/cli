@@ -516,7 +516,8 @@ fn package_in(
 
 /// Changes the Source only as its last step, so that whatever goes wrong before it leaves the Source on the core it
 /// had. That step is `Source.lock` and, with it, a workflow that is the official caller at another commit than the
-/// release names: both or neither. A workflow of the maker's own stays, and a missing one stays missing.
+/// release names: both or neither, unless check is killed between the two. A workflow of the maker's own stays, and
+/// a missing one stays missing.
 fn update(cores: &Path, origin: &Origin, cache: Option<&Path>) -> Result<String, Stop> {
     let was = read_lock(Path::new(LOCK))?;
     let old = Lock::parse(&was, Path::new(LOCK))?;
@@ -541,20 +542,40 @@ fn update(cores: &Path, origin: &Origin, cache: Option<&Path>) -> Result<String,
     };
     let lock_part = PathBuf::from(format!(".{LOCK}.part"));
     let workflow_part = Path::new(".source-check.yml.part");
+    // No two files change in one step, so a check that was killed can have left the new lock with the old workflow.
+    // This update ends with a pair either way, and says what it found.
+    let left: Vec<&Path> = [lock_part.as_path(), workflow_part]
+        .into_iter()
+        .filter(|part| fs::symlink_metadata(part).is_ok())
+        .collect();
+    let finished = |said: String| {
+        if left.is_empty() {
+            return said;
+        }
+        let names: Vec<String> = left.iter().map(|part| part.display().to_string()).collect();
+        for part in &left {
+            let _ = fs::remove_file(part);
+        }
+        format!(
+            "An earlier check source update was stopped before it finished, and left {}, now removed. It may have \
+             changed {LOCK} without the workflow. This update found and did the following\n{said}",
+            names.join(" and ")
+        )
+    };
     if new == old {
         let Some((at, to)) = moved else {
-            return Ok(format!(
+            return Ok(finished(format!(
                 "{LOCK} already pins {}, and nothing changed\n{note}",
                 old.name()
-            ));
+            )));
         };
         replace(workflow_part, WORKFLOW.as_ref(), workflow::caller(&to).as_bytes())
             .map_err(|e| Usage(format!("{WORKFLOW}: {e}; it still calls checkablelaw/actions at {at}")))?;
-        return Ok(format!(
+        return Ok(finished(format!(
             "{LOCK} already pins {}\n{WORKFLOW}: checkablelaw/actions {at} is now {to}\n\
              This update changed only {WORKFLOW}, to the commit that this release names for its Source check\n",
             old.name()
-        ));
+        )));
     }
     let before = old.installed(cores)?;
     let after = new.path(cores)?;
@@ -620,7 +641,7 @@ fn update(cores: &Path, origin: &Origin, cache: Option<&Path>) -> Result<String,
         ),
         None => (String::new(), vec![LOCK], "it"),
     };
-    Ok(format!(
+    Ok(finished(format!(
         "{LOCK}: {} is now {}\n{line}{difference}{note}\
          This update changed only {}. Commit {them} together with every file you change for the new core: one git \
          revert then takes all of it back\n\
@@ -630,7 +651,7 @@ fn update(cores: &Path, origin: &Origin, cache: Option<&Path>) -> Result<String,
         new.name(),
         changed.join(" and "),
         changed.join(" ")
-    ))
+    )))
 }
 
 /// Gives `to` all of `bytes` or leaves it as it was, by way of `part` on the same filesystem.

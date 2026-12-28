@@ -94,6 +94,8 @@ Without an option, `update` takes source-core 0.20.0-article-span.2 by download.
 
 A release names the Source check workflow for its core in `source-check.toml`, beside its `Source.lock`: the commit of `checkablelaw/actions`, and the SHA-256 of that lock. When `.github/workflows/source-check.yml` is the official caller, unchanged, `update` sets it to that commit in the same step as the lock, so both change or neither does. It changes no other file of the Source.
 
+The two files change one after the other. Only a `check` that is killed between them, or a machine that loses power there, leaves the new lock with the old workflow, beside `.source-check.yml.part`. Run `check source update` again: it says that an earlier update was stopped, removes what that left, and ends with a lock and a workflow that go together.
+
 | The Source holds | `update` does |
 |---|---|
 | The official caller at another commit | Writes the named commit, together with `Source.lock`. |
