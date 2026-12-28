@@ -70,11 +70,12 @@ A version with a SemVer pre-release part, such as `0.2.0-beta.1`, becomes a pre-
 
 ## Tests
 
-The tests need SEAL, VLRS and VCRS checked out beside this repository, at the commits `.github/workflows/ci.yml` pins:
+The tests need SEAL, VLRS and VCRS checked out beside this repository, at the commits `.github/workflows/ci.yml` pins, and the docs at the commit in `crates/checkable-cli/guides/COMMIT`:
 
 ```
 checkablelaw/
   cli/
+  docs/
   seal/
   vcrs/
   vlrs/

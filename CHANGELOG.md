@@ -12,6 +12,8 @@ A pass says nothing about the rows or the study. `check law` still reads the row
 
 `check source init NAME` now writes `.github/workflows/source-check.yml`, which calls the Source check at `checkablelaw/actions` commit `bb88f96`, and stops if that file is already there. Its `.gitignore` lets Git keep the four invented example files in `datasets/NAME/originals/EX-LANTERN/` and ignores every other file under `originals/`. Before, Git ignored all of `originals/`, so a clone lacked the example files and the Source check failed with `cannot_restore`, because no publisher serves them.
 
+`check docs` now names a commit that `checkablelaw/docs` has. Since 0.4.0 it named `17327ba`, which was never pushed there. The guides are those of docs `main`, so twelve of them now write out the standards' full names, and the tests compare every guide with that commit.
+
 ## [0.5.0-datasets.2]
 
 `check source init NAME` creates and tests a Source with one dataset in `datasets/NAME/`. Use `--package datasets/NAME` to select it for restore, test, reader or build. JSON keeps identical warnings from different datasets separate. Empty and repeated selectors now exit 2.

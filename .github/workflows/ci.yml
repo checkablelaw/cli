@@ -17,6 +17,7 @@ env:
   RUSTDOCFLAGS: -D warnings
   # The standards the tests read from the folders beside this repository: Seal at its first public commit, VCRS at
   # the commit whose schemas check register carries, VLRS at the commit check law was last compared with its checker/run on.
+  # The docs come at the commit that crates/checkable-cli/guides/COMMIT names, which GitHub must have.
   SEAL_REF: e1378444d64253f875158cdf3b9c93f5728787df
   VLRS_REF: 5ae1cacf91880c33e021b71d2300d17bffa746dd
   VCRS_REF: 74e22f4a4fe48de4d4746a0a08c37ebce5c1809b
@@ -42,6 +43,7 @@ jobs:
           seal $SEAL_REF
           vlrs $VLRS_REF
           vcrs $VCRS_REF
+          docs $(cat crates/checkable-cli/guides/COMMIT)
           EOF
       - uses: dtolnay/rust-toolchain@stable
         with:

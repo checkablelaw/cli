@@ -150,6 +150,42 @@ fn diagnostic_links_open_the_same_section_in_cli_and_mcp() {
     assert_eq!(check(&["docs", "building-a-source#missing"], "").0, 2);
 }
 
+/// The bundled guides are the files of checkablelaw/docs at the commit they name. CI fetches that commit from GitHub,
+/// so a commit that was never pushed there fails before this test runs.
+#[test]
+fn the_guides_are_those_of_the_docs_commit_they_name() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("guides");
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs");
+    let head = Command::new("git")
+        .arg("-C")
+        .arg(&docs)
+        .args(["rev-parse", "HEAD"])
+        .env_remove("GIT_DIR")
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(head.stdout).unwrap(),
+        std::fs::read_to_string(folder.join("COMMIT")).unwrap(),
+        "check out checkablelaw/docs beside this repository, at the commit in guides/COMMIT"
+    );
+    let mut compared = 0;
+    for entry in std::fs::read_dir(&folder).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        if name == "COMMIT" {
+            continue;
+        }
+        let theirs = docs.join(if name == "NOTICE.md" { "NOTICE" } else { &name });
+        assert_eq!(
+            std::fs::read(folder.join(&name)).unwrap(),
+            std::fs::read(&theirs).unwrap_or_default(),
+            "{name} differs from {}",
+            theirs.display()
+        );
+        compared += 1;
+    }
+    assert_eq!(compared, 19);
+}
+
 #[test]
 fn docs_names_the_guides_for_a_topic_it_lacks() {
     let (code, said, why) = check(&["docs", "tax"], "");
