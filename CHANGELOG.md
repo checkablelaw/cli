@@ -26,6 +26,8 @@ A pass says nothing about the rows or the study. `check law` still reads the row
 
 The `.gitignore` that `check source init` writes lets Git keep the four invented example files in `datasets/NAME/originals/EX-LANTERN/` and ignores every other file under `originals/`. Before, Git ignored all of `originals/`, so a clone lacked the example files and the Source check failed with `cannot_restore`, because no publisher serves them.
 
+`check --version` of a build from `main` now says `0.5.0-dev`. Before, `main` kept the version of the last release, so nothing told such a build from 0.5.0-datasets.2.
+
 `check docs` now names a commit that `checkablelaw/docs` has. Since 0.4.0 it named `17327ba`, which was never pushed there. The guides are those of docs `main`, so twelve of them now write out the standards' full names, and the tests compare every guide with that commit.
 
 ## [0.5.0-datasets.2]

@@ -897,6 +897,21 @@ fn help_and_version_answer_after_a_subject_too() {
     assert_eq!(stdout(&version), format!("check {}\n", env!("CARGO_PKG_VERSION")));
 }
 
+/// `--version` has to tell a build of `main` from a release: while the changelog holds changes that no release has,
+/// the version is not one that the changelog lists as released.
+#[test]
+fn a_build_with_unreleased_changes_does_not_carry_the_version_of_a_release() {
+    let changelog = include_str!("../../../CHANGELOG.md");
+    let version = env!("CARGO_PKG_VERSION");
+    let unreleased = changelog
+        .split_once("## [Unreleased]\n")
+        .map(|(_, after)| after.split("\n## [").next().unwrap_or_default().trim());
+    assert!(
+        unreleased.is_none_or(str::is_empty) || !changelog.contains(&format!("\n## [{version}]")),
+        "CHANGELOG.md has unreleased changes, and Cargo.toml still has the released version {version}"
+    );
+}
+
 #[test]
 fn json_holds_for_a_command_line_that_does_not_parse() {
     let out = check(&["--json", "--bogus"]);
