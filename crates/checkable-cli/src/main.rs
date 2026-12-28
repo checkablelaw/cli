@@ -31,6 +31,7 @@ pub struct Args {
     pub pin: Option<String>,
     pub text: Option<PathBuf>,
     pub published: Option<PathBuf>,
+    pub published_before: Option<PathBuf>,
     pub words: Vec<String>,
 }
 
@@ -74,6 +75,13 @@ fn parse(raw: impl Iterator<Item = OsString>) -> Result<Args, Usage> {
                 args.published = Some(
                     raw.next()
                         .ok_or_else(|| Usage("--published needs a file".into()))?
+                        .into(),
+                );
+            }
+            "--published-before" => {
+                args.published_before = Some(
+                    raw.next()
+                        .ok_or_else(|| Usage("--published-before needs a file".into()))?
                         .into(),
                 );
             }
@@ -142,6 +150,12 @@ fn run(args: &Args) -> Result<Outcome, Usage> {
     }
     if args.published.is_some() && words.first() != Some(&"run") {
         return Err(Usage("unknown option --published".into()));
+    }
+    if args.published_before.is_some() && words.first() != Some(&"run") {
+        return Err(Usage("unknown option --published-before".into()));
+    }
+    if args.published_before.is_some() && args.published.is_none() {
+        return Err(Usage("--published-before needs --published".into()));
     }
     if args.text.is_some() && args.source.is_none() {
         return Err(Usage("--text needs --source".into()));

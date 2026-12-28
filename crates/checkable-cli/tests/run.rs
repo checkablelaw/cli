@@ -291,6 +291,149 @@ fn a_link_in_place_of_a_run_or_a_revision_fails_in_a_repository() {
     assert!(text.contains("runs is a link"), "{text}");
 }
 
+fn against(dir: &Path, list: &Path, before: &Path) -> (Option<i32>, String) {
+    let out = check(&[
+        "run",
+        dir.to_str().unwrap(),
+        "--published",
+        list.to_str().unwrap(),
+        "--published-before",
+        before.to_str().unwrap(),
+    ]);
+    (out.status.code(), said(&out))
+}
+
+#[test]
+fn the_list_before_keeps_each_published_revision_and_lets_new_ones_in() {
+    let root = scratch("before");
+    let second = MANIFEST.replace("\"readings\": []", "\"readings\": [ ]");
+    let third = MANIFEST.replace("\"readings\": []", "\"readings\": [  ]");
+    let (old, new, newer) = (revision(MANIFEST), revision(&second), revision(&third));
+    let listed = |code: &str, hashes: &[&String]| {
+        let hashes: Vec<String> = hashes.iter().map(|hash| format!("\"{hash}\"")).collect();
+        format!("{{\"{code}\": [{}]}}", hashes.join(", "))
+    };
+    let live = root.join("runs/xx");
+    let list = root.join("published.json");
+    let before = scratch("before-list").join("published.json");
+    std::fs::write(&before, listed("xx", &[&old, &new])).unwrap();
+    std::fs::write(&list, listed("xx", &[&old, &new])).unwrap();
+    run_in(&live, &second);
+    run_in(&root.join("revisions/xx").join(&old), MANIFEST);
+    let (exit, text) = against(&root, &list, &before);
+    assert_eq!(exit, Some(0), "{text}");
+    assert!(
+        text.contains("keeps the 2 revision(s) of 1 run(s) listed before"),
+        "{text}"
+    );
+    assert!(!text.contains("is inside the folder checked"), "{text}");
+    assert!(!text.contains("new since the list before"), "{text}");
+
+    run_in(&live, &third);
+    std::fs::write(live.join("results/rows.jsonl"), "date").unwrap();
+    let rewritten = third.replace(ROWS, ROWS_CHANGED);
+    std::fs::write(live.join("run.json"), &rewritten).unwrap();
+    let swapped = revision(&rewritten);
+    std::fs::write(&list, listed("xx", &[&old, &swapped])).unwrap();
+    let (exit, text) = code(&root, Some(&list));
+    assert_eq!(
+        exit,
+        Some(0),
+        "a row, its hash and the list changed together pass alone: {text}"
+    );
+    let (exit, text) = against(&root, &list, &before);
+    assert_eq!(exit, Some(1), "{text}");
+    let wanted = format!("revision 2 of xx was sha256:{new} and is now sha256:{swapped}");
+    assert!(text.contains(&wanted), "{text}");
+
+    run_in(&live, &third);
+    std::fs::write(&list, listed("xx", &[&old, &new, &newer])).unwrap();
+    let (exit, text) = against(&root, &list, &before);
+    assert_eq!(exit, Some(1), "a new revision without the one it replaces: {text}");
+    assert!(text.contains(&format!("revisions/xx/{new} is missing")), "{text}");
+    assert!(
+        text.contains("keeps the 2 revision(s) of 1 run(s) listed before"),
+        "{text}"
+    );
+
+    run_in(&root.join("revisions/xx").join(&new), &second);
+    let (exit, text) = against(&root, &list, &before);
+    assert_eq!(exit, Some(0), "a new revision beside the one it replaces: {text}");
+    let wanted = format!("new since the list before: xx sha256:{newer}");
+    assert!(text.contains(&wanted), "{text}");
+
+    for (name, now, wanted) in [
+        (
+            "reordered",
+            listed("xx", &[&new, &old, &newer]),
+            format!("revision 1 of xx was sha256:{old} and is now sha256:{new}"),
+        ),
+        (
+            "shortened",
+            listed("xx", &[&old]),
+            format!("revision 2 of xx, sha256:{new}, is no longer listed"),
+        ),
+        (
+            "renamed",
+            listed("yy", &[&old, &new, &newer]),
+            "xx is no longer listed".to_owned(),
+        ),
+        (
+            "the middle one replaced",
+            listed("xx", &[&old, &newer, &new]),
+            format!("revision 2 of xx was sha256:{new} and is now sha256:{newer}"),
+        ),
+    ] {
+        std::fs::write(&list, now).unwrap();
+        let (exit, text) = against(&root, &list, &before);
+        assert_eq!(exit, Some(1), "{name}: {text}");
+        assert!(text.contains(&wanted), "{name}: {text}");
+    }
+
+    std::fs::write(&list, listed("xx", &[&old, &new, &newer])).unwrap();
+    let prefixed = format!("sha256:{old}");
+    std::fs::write(&before, listed("xx", &[&prefixed, &new])).unwrap();
+    let (exit, text) = against(&root, &list, &before);
+    assert_eq!(exit, Some(0), "a fingerprint with and without sha256: is one: {text}");
+    let (exit, text) = against(&root, &list, &list);
+    assert_eq!(exit, Some(0), "{text}");
+    assert!(text.contains("the list before is inside the folder checked"), "{text}");
+    assert!(!text.contains("new since the list before"), "{text}");
+
+    std::fs::write(&before, "{}").unwrap();
+    let (exit, text) = against(&root, &list, &before);
+    assert_eq!(exit, Some(0), "a first list: {text}");
+    assert!(text.contains(&format!("xx sha256:{old}, xx sha256:{new}")), "{text}");
+
+    let inside = root.join("before.json");
+    std::fs::write(&inside, "{}").unwrap();
+    let (exit, text) = against(&root, &list, &inside);
+    assert_eq!(exit, Some(0), "{text}");
+    assert!(text.contains("the list before is inside the folder checked"), "{text}");
+
+    std::fs::write(&before, r#"{"xx": ["abc"]}"#).unwrap();
+    assert_eq!(against(&root, &list, &before).0, Some(2));
+    let alone = check(&[
+        "run",
+        root.to_str().unwrap(),
+        "--published-before",
+        list.to_str().unwrap(),
+    ]);
+    assert_eq!(alone.status.code(), Some(2), "{}", said(&alone));
+    assert!(
+        said(&alone).contains("--published-before needs --published"),
+        "{}",
+        said(&alone)
+    );
+    let elsewhere = check(&[
+        "law",
+        root.to_str().unwrap(),
+        "--published-before",
+        list.to_str().unwrap(),
+    ]);
+    assert_eq!(elsewhere.status.code(), Some(2), "{}", said(&elsewhere));
+}
+
 #[test]
 fn a_manifest_that_leaves_its_form_fails() {
     let changes = [

@@ -35,6 +35,7 @@ struct Found {
 pub fn run(path: &str, args: &Args) -> Result<Outcome, Usage> {
     let shown = path.trim_end_matches('/');
     let dir = Path::new(path);
+    let before = args.published_before.as_deref().map(published).transpose()?;
     let published = args.published.as_deref().map(published).transpose()?;
     let mut report = Report::default();
     let mut files = 0;
@@ -51,13 +52,18 @@ pub fn run(path: &str, args: &Args) -> Result<Outcome, Usage> {
             "not compared with a list of published revisions (--published): a file changed together with its hash in run.json passes",
         );
     }
-    if let Some(list) = args.published.as_deref()
-        && let (Ok(list), Ok(root)) = (list.canonicalize(), dir.canonicalize())
-        && list.starts_with(root)
-    {
-        report.note(
-            "the list of published revisions is inside the folder checked: a run changed together with that list passes, so compare with a copy kept elsewhere",
-        );
+    if let (Some(before), Some(now)) = (&before, &published) {
+        kept(before, now, &mut report);
+    }
+    let inside = |list: &Path| matches!((list.canonicalize(), dir.canonicalize()), (Ok(list), Ok(root)) if list.starts_with(&root));
+    match (args.published.as_deref(), args.published_before.as_deref()) {
+        (Some(_), Some(before)) if inside(before) => report.note(
+            "the list before is inside the folder checked: a run changed together with both lists passes, so take it from a copy kept elsewhere",
+        ),
+        (Some(list), None) if inside(list) => report.note(
+            "the list of published revisions is inside the folder checked: a run changed together with that list passes, so give the list as it stood before with --published-before",
+        ),
+        _ => {}
     }
     report.note("this compares files with run.json; it repeats no study");
     let summary = format!(
@@ -96,6 +102,50 @@ fn published(path: &Path) -> Result<Published, Usage> {
         list.insert(code.clone(), hashes);
     }
     Ok(list)
+}
+
+/// A list of published revisions only grows: each revision listed before is still listed at its place, and what is
+/// new is a run or a revision after the ones a run had.
+fn kept(before: &Published, now: &Published, report: &mut Report) {
+    let mut problems = Vec::new();
+    for (code, was) in before {
+        let Some(is) = now.get(code) else {
+            problems.push(format!("{code} is no longer listed"));
+            continue;
+        };
+        for (at, old) in was.iter().enumerate() {
+            match is.get(at) {
+                Some(hash) if hash == old => {}
+                Some(hash) => problems.push(format!(
+                    "revision {} of {code} was sha256:{old} and is now sha256:{hash}",
+                    at + 1
+                )),
+                None => problems.push(format!(
+                    "revision {} of {code}, sha256:{old}, is no longer listed",
+                    at + 1
+                )),
+            }
+        }
+    }
+    report.report(
+        format!(
+            "the list of published revisions keeps the {} revision(s) of {} run(s) listed before",
+            before.values().map(Vec::len).sum::<usize>(),
+            before.len()
+        ),
+        problems,
+    );
+    let new: Vec<String> = now
+        .iter()
+        .flat_map(|(code, is)| {
+            is.iter()
+                .skip(before.get(code).map_or(0, Vec::len))
+                .map(move |hash| format!("{code} sha256:{hash}"))
+        })
+        .collect();
+    if !new.is_empty() {
+        report.note(format!("new since the list before: {}", new.join(", ")));
+    }
 }
 
 fn repository(
