@@ -7,6 +7,7 @@ mod law;
 mod mcp;
 mod output;
 mod register;
+mod run;
 mod seal;
 mod source;
 mod terminal;
@@ -29,6 +30,7 @@ pub struct Args {
     pub source: Option<PathBuf>,
     pub pin: Option<String>,
     pub text: Option<PathBuf>,
+    pub published: Option<PathBuf>,
     pub words: Vec<String>,
 }
 
@@ -68,6 +70,13 @@ fn parse(raw: impl Iterator<Item = OsString>) -> Result<Args, Usage> {
             "--source" => args.source = Some(path("--source")?),
             "--text" => args.text = Some(raw.next().ok_or_else(|| Usage("--text needs a file".into()))?.into()),
             "--pin" => args.pin = Some(raw.next().ok_or_else(|| Usage("--pin needs a fingerprint".into()))?),
+            "--published" => {
+                args.published = Some(
+                    raw.next()
+                        .ok_or_else(|| Usage("--published needs a file".into()))?
+                        .into(),
+                );
+            }
             flag if register::takes(flag) || finding::takes(flag) => args.words.push(word),
             flag if flag.starts_with("--") && !matches!(flag, "--help" | "--version" | "--supports") => {
                 return Err(Usage(format!("unknown option {flag}")));
@@ -131,6 +140,9 @@ fn run(args: &Args) -> Result<Outcome, Usage> {
             "--from-package requires check source restore without --fetch".into(),
         ));
     }
+    if args.published.is_some() && words.first() != Some(&"run") {
+        return Err(Usage("unknown option --published".into()));
+    }
     if args.text.is_some() && args.source.is_none() {
         return Err(Usage("--text needs --source".into()));
     }
@@ -149,6 +161,8 @@ fn run(args: &Args) -> Result<Outcome, Usage> {
         ["seal", rest @ ..] => seal::run(rest),
         ["law", path] => law::run(path, args),
         ["law", ..] => Err(Usage("check law takes one path".into())),
+        ["run", path] => run::run(path, args),
+        ["run", ..] => Err(Usage("check run takes one folder".into())),
         ["register", rest @ ..] => register::run(rest, args),
         ["finding", rest @ ..] => finding::run(rest, args),
         ["source", rest @ ..] => source::run(rest, args),

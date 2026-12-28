@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+`check run FOLDER` checks the files of a run against its `run.json`: every file is listed with its SHA-256, nothing else is in the folder, and the manifest keeps its form. It takes a run in `<code>/`, a replaced revision in `<code>/<sha256 of its run.json>/`, or a repository that holds `runs/` and `revisions/`. It replaces `run_manifest.py` of VLRS, which took the code from the folder's name and so refused a kept revision.
+
+`--published FILE` reads a JSON object of each run's code and the fingerprints of its published `run.json`, oldest first. The run in `<code>/` must be the last one, a kept revision must be listed, and in a repository every listed revision must be in its place. Only this catches a file changed together with its hash, and a removed revision.
+
+A pass says nothing about the rows or the study. `check law` still reads the rows of a run that has `formalisation.json`, and its answers haven't changed. Unlike `run_manifest.py`, `check run` fails on a `__pycache__` folder, on a link in place of a file, and on a `licence` or `report` that names a file outside the run.
+
 ## [0.5.0-datasets.2]
 
 `check source init NAME` creates and tests a Source with one dataset in `datasets/NAME/`. Use `--package datasets/NAME` to select it for restore, test, reader or build. JSON keeps identical warnings from different datasets separate. Empty and repeated selectors now exit 2.

@@ -30,7 +30,7 @@ The `check finding` commands, `check source` and `check mcp` are new in 0.2.0. T
 
 For a single citation, **integrity** checks document and passage bytes separately. A pass against VLRS, the Verified Legal Reference Standard, can still leave the passage unconfirmed. With a local Source, **validity** checks labels, edition and dates. For supported BWB articles, **fidelity** compares the text you show with the XML. See [Checking a citation](https://checkablelaw.org/docs/checking-a-citation) and [Output and exit codes](https://checkablelaw.org/docs/output).
 
-For a run's folder, `check law` checks the format of the rows, not the bytes behind them. No pass authenticates a publisher or says what the law means or whether it applies to your case.
+For a run's folder, `check law` checks the format of the rows, not the bytes behind them. `check run` checks that the files of a run are the ones its `run.json` lists, by SHA-256. It reads no row and repeats no study. Without `--published`, a file changed together with its hash in `run.json` passes. With it, the `run.json` must be a revision in the list you give, so keep that list outside the folder you check. No pass authenticates a publisher or says what the law means or whether it applies to your case.
 
 `check register` doesn't show that the facts in an export are true. `check seal` doesn't check a seal's timestamp proof. [What a check proves](https://checkablelaw.org/docs/what-a-check-proves) covers every kind of file.
 
