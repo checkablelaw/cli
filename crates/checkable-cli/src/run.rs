@@ -39,7 +39,7 @@ pub fn run(path: &str, args: &Args) -> Result<Outcome, Usage> {
     let mut report = Report::default();
     let mut files = 0;
     let folders = if dir.join("run.json").is_file() {
-        folder(dir, shown, published.as_ref(), &mut report, &mut files);
+        folder(dir, shown, None, published.as_ref(), &mut report, &mut files);
         1
     } else if dir.join("runs").is_dir() {
         repository(dir, shown, published.as_ref(), &mut report, &mut files)?
@@ -49,6 +49,14 @@ pub fn run(path: &str, args: &Args) -> Result<Outcome, Usage> {
     if published.is_none() {
         report.note(
             "not compared with a list of published revisions (--published): a file changed together with its hash in run.json passes",
+        );
+    }
+    if let Some(list) = args.published.as_deref()
+        && let (Ok(list), Ok(root)) = (list.canonicalize(), dir.canonicalize())
+        && list.starts_with(root)
+    {
+        report.note(
+            "the list of published revisions is inside the folder checked: a run changed together with that list passes, so compare with a copy kept elsewhere",
         );
     }
     report.note("this compares files with run.json; it repeats no study");
@@ -97,12 +105,22 @@ fn repository(
     report: &mut Report,
     files: &mut usize,
 ) -> Result<usize, Usage> {
-    let folders = |dir: &Path| -> Result<Vec<String>, Usage> {
+    let mut links: Vec<String> = ["runs", "revisions"]
+        .iter()
+        .filter(|at| std::fs::symlink_metadata(root.join(at)).is_ok_and(|kind| kind.is_symlink()))
+        .map(|at| format!("{at} is a link"))
+        .collect();
+    let mut folders = |at: &str| -> Result<Vec<String>, Usage> {
+        let dir = root.join(at);
         let mut names = Vec::new();
-        for entry in std::fs::read_dir(dir).map_err(|e| Usage(format!("{}: {e}", dir.display())))? {
+        for entry in std::fs::read_dir(&dir).map_err(|e| Usage(format!("{}: {e}", dir.display())))? {
             let entry = entry.map_err(|e| Usage(format!("{}: {e}", dir.display())))?;
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                names.push(entry.file_name().to_string_lossy().into_owned());
+            let name = entry.file_name().to_string_lossy().into_owned();
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => names.push(name),
+                Ok(kind) if kind.is_file() => {}
+                Ok(_) => links.push(format!("{at}/{name} is neither a folder nor a regular file")),
+                Err(e) => links.push(format!("{at}/{name} could not be read: {e}")),
             }
         }
         names.sort();
@@ -116,25 +134,47 @@ fn repository(
         }
     };
     let mut found = Vec::new();
-    let runs = folders(&root.join("runs"))?;
+    let runs = folders("runs")?;
     for name in &runs {
         let at = format!("runs/{name}");
-        found.extend(folder(&root.join(&at), &named(&at), published, report, files));
+        found.extend(folder(
+            &root.join(&at),
+            &named(&at),
+            Some(false),
+            published,
+            report,
+            files,
+        ));
     }
     let count = runs.len();
     let mut archived = 0;
     if root.join("revisions").is_dir() {
-        for code in folders(&root.join("revisions"))? {
-            for name in folders(&root.join("revisions").join(&code))? {
+        for code in folders("revisions")? {
+            for name in folders(&format!("revisions/{code}"))? {
                 let at = format!("revisions/{code}/{name}");
                 archived += 1;
-                found.extend(folder(&root.join(&at), &named(&at), published, report, files));
+                found.extend(folder(
+                    &root.join(&at),
+                    &named(&at),
+                    Some(true),
+                    published,
+                    report,
+                    files,
+                ));
             }
         }
     }
     if count == 0 {
         report.report(format!("{} holds a run", named("runs")), vec!["holds no folder".into()]);
     }
+    report.report(
+        format!(
+            "{} and {} are no links and hold no link in place of a folder",
+            named("runs"),
+            named("revisions")
+        ),
+        links,
+    );
     for (code, revisions) in published.into_iter().flatten() {
         let Some((_, replaced)) = revisions.split_last() else {
             continue;
@@ -162,15 +202,25 @@ fn repository(
     Ok(count + archived)
 }
 
-/// Checks one folder and says what it is, when its `run.json` could be read that far.
+/// Checks one folder and says what it is, when its `run.json` could be read that far. A repository says by `kept`
+/// whether the folder is under `revisions/`; a folder given alone is taken by its name.
 fn folder(
     dir: &Path,
     shown: &str,
+    kept: Option<bool>,
     published: Option<&Published>,
     report: &mut Report,
     files: &mut usize,
 ) -> Option<Found> {
-    let bytes = match std::fs::read(dir.join("run.json")) {
+    let manifest = dir.join("run.json");
+    let read = std::fs::symlink_metadata(&manifest).and_then(|kind| {
+        if kind.is_file() {
+            std::fs::read(&manifest)
+        } else {
+            Err(std::io::Error::other("is not a regular file"))
+        }
+    });
+    let bytes = match read {
         Ok(bytes) => bytes,
         Err(e) => {
             report.report(format!("{shown}/run.json is read"), vec![e.to_string()]);
@@ -188,7 +238,7 @@ fn folder(
     let (code, problems) = form(&manifest);
     report.report(format!("{shown}/run.json keeps the form of a run's manifest"), problems);
 
-    let (archived, problems) = place(dir, code.as_deref(), &revision);
+    let (archived, problems) = place(dir, code.as_deref(), &revision, kept);
     report.report(
         format!("{shown} is named as its run.json says, revision sha256:{revision}"),
         problems,
@@ -264,9 +314,12 @@ fn folder(
 }
 
 /// A run is in `<code>/`, and a revision kept after it was replaced is in `<code>/<sha256 of its run.json>/`.
-fn place(dir: &Path, code: Option<&str>, revision: &str) -> (bool, Vec<String>) {
+fn place(dir: &Path, code: Option<&str>, revision: &str, kept: Option<bool>) -> (bool, Vec<String>) {
     let Ok(full) = dir.canonicalize() else {
-        return (false, vec!["the folder's own name could not be read".into()]);
+        return (
+            kept.unwrap_or(false),
+            vec!["the folder's own name could not be read".into()],
+        );
     };
     let name = |path: Option<&Path>| {
         path.and_then(Path::file_name)
@@ -276,7 +329,7 @@ fn place(dir: &Path, code: Option<&str>, revision: &str) -> (bool, Vec<String>) 
     let own = name(Some(&full));
     let code = code.unwrap_or_default();
     let mut problems = Vec::new();
-    let archived = is_hex(&own, 64);
+    let archived = kept.unwrap_or_else(|| is_hex(&own, 64));
     if archived {
         if own != revision {
             problems.push(format!(

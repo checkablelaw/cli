@@ -4,9 +4,9 @@
 
 `check run FOLDER` checks the files of a run against its `run.json`: every file is listed with its SHA-256, nothing else is in the folder, and the manifest keeps its form. It takes a run in `<code>/`, a replaced revision in `<code>/<sha256 of its run.json>/`, or a repository that holds `runs/` and `revisions/`. It replaces `run_manifest.py` of VLRS, which took the code from the folder's name and so refused a kept revision.
 
-`--published FILE` reads a JSON object of each run's code and the fingerprints of its published `run.json`, oldest first. The run in `<code>/` must be the last one, a kept revision must be listed, and in a repository every listed revision must be in its place. Only this catches a file changed together with its hash, and a removed revision.
+`--published FILE` reads a JSON object of each run's code and the fingerprints of its published `run.json`, oldest first. The run in `<code>/` must be the last one, a kept revision must be listed, and in a repository every listed revision must be in its place. Only this catches a file changed together with its hash, and a removed revision. A list inside the folder you check gets a note, because a run changed together with that list passes.
 
-A pass says nothing about the rows or the study. `check law` still reads the rows of a run that has `formalisation.json`, and its answers haven't changed. Unlike `run_manifest.py`, `check run` fails on a `__pycache__` folder, on a link in place of a file, and on a `licence` or `report` that names a file outside the run.
+A pass says nothing about the rows or the study. `check law` still reads the rows of a run that has `formalisation.json`, and its answers haven't changed. Unlike `run_manifest.py`, `check run` fails on a `__pycache__` folder that holds a file, on a link in place of a file or of a run's folder, and on a `licence` or `report` that names a file outside the run. In a repository, a folder under `revisions/<code>/` is a kept revision whatever its name, so a run moved there doesn't stand in for `runs/<code>/`.
 
 ## [0.5.0-datasets.2]
 

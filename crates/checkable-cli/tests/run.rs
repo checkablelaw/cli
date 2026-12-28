@@ -92,7 +92,7 @@ fn a_run_passes_on_its_files_and_says_its_rows_are_not_checked() {
 #[test]
 fn a_changed_a_missing_and_an_extra_file_each_fail() {
     type Change<'a> = (&'a str, &'a dyn Fn(&Path), &'a str);
-    let changes: [Change; 4] = [
+    let changes: [Change; 3] = [
         (
             "changed",
             &|d| std::fs::write(d.join("results/rows.jsonl"), "date").unwrap(),
@@ -107,15 +107,6 @@ fn a_changed_a_missing_and_an_extra_file_each_fail() {
             "extra",
             &|d| std::fs::write(d.join("results/more.csv"), "").unwrap(),
             "results/more.csv is in the folder and not in run.json",
-        ),
-        (
-            "link",
-            &|d| {
-                std::fs::remove_file(d.join("REPORT.md")).unwrap();
-                #[cfg(unix)]
-                std::os::unix::fs::symlink("LICENSE.md", d.join("REPORT.md")).unwrap();
-            },
-            "REPORT.md",
         ),
     ];
     for (name, change, wanted) in changes {
@@ -195,6 +186,12 @@ fn a_repository_holds_every_published_revision_in_its_place() {
     let (exit, text) = code(&root, Some(&list));
     assert_eq!(exit, Some(0), "{text}");
     assert!(text.contains("8 file(s) in 2 run folder(s)"), "{text}");
+    assert!(text.contains("the list of published revisions is inside"), "{text}");
+    let outside = scratch("repository-list").join("published.json");
+    std::fs::copy(&list, &outside).unwrap();
+    let (exit, text) = code(&root, Some(&outside));
+    assert_eq!(exit, Some(0), "{text}");
+    assert!(!text.contains("the list of published revisions is inside"), "{text}");
 
     run_in(&live, MANIFEST);
     let (exit, text) = code(&root, Some(&list));
@@ -218,6 +215,80 @@ fn a_repository_holds_every_published_revision_in_its_place() {
 
     std::fs::create_dir_all(root.join("runs/zz")).unwrap();
     assert_eq!(code(&root, None).0, Some(1), "a folder under runs without run.json");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_the_same_bytes_fails_in_place_of_a_file_and_of_run_json() {
+    for name in ["REPORT.md", "run.json"] {
+        let root = scratch(&format!("link-{name}"));
+        let dir = root.join("runs/xx");
+        run_in(&dir, MANIFEST);
+        std::fs::rename(dir.join(name), root.join(name)).unwrap();
+        std::os::unix::fs::symlink(root.join(name), dir.join(name)).unwrap();
+        let (exit, text) = code(&dir, None);
+        assert_eq!(exit, Some(1), "{name}: {text}");
+        assert!(text.contains("is not a regular file"), "{name}: {text}");
+    }
+}
+
+#[test]
+fn a_run_moved_under_revisions_by_its_code_is_missing_from_runs() {
+    let root = scratch("moved");
+    let other = MANIFEST.replace("xx", "yy");
+    let list = root.join("published.json");
+    let listed = format!(
+        r#"{{"xx": ["{}"], "yy": ["{}"]}}"#,
+        revision(MANIFEST),
+        revision(&other)
+    );
+    std::fs::write(&list, listed).unwrap();
+    run_in(&root.join("runs/xx"), MANIFEST);
+    run_in(&root.join("runs/yy"), &other);
+    assert_eq!(code(&root, Some(&list)).0, Some(0));
+
+    std::fs::create_dir_all(root.join("revisions/xx")).unwrap();
+    std::fs::rename(root.join("runs/xx"), root.join("revisions/xx/xx")).unwrap();
+    let (exit, text) = code(&root, Some(&list));
+    assert_eq!(exit, Some(1), "{text}");
+    assert!(text.contains("runs/xx is missing"), "{text}");
+    assert!(
+        text.contains("the folder is named xx, and its run.json has sha256"),
+        "{text}"
+    );
+    assert_eq!(code(&root, None).0, Some(1), "and without the list it is no revision");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_place_of_a_run_or_a_revision_fails_in_a_repository() {
+    let root = scratch("linked");
+    run_in(&root.join("runs/xx"), MANIFEST);
+    assert_eq!(code(&root, None).0, Some(0));
+
+    let moved = root.join("elsewhere/yy");
+    run_in(&moved, &MANIFEST.replace("xx", "yy"));
+    std::os::unix::fs::symlink(&moved, root.join("runs/yy")).unwrap();
+    let (exit, text) = code(&root, None);
+    assert_eq!(exit, Some(1), "a linked run: {text}");
+    assert!(text.contains("runs/yy is neither a folder"), "{text}");
+    std::fs::remove_file(root.join("runs/yy")).unwrap();
+
+    let kept = root.join("elsewhere/kept");
+    run_in(&kept, MANIFEST);
+    std::fs::create_dir_all(root.join("revisions/xx")).unwrap();
+    let name = format!("revisions/xx/{}", revision(MANIFEST));
+    std::os::unix::fs::symlink(&kept, root.join(&name)).unwrap();
+    let (exit, text) = code(&root, None);
+    assert_eq!(exit, Some(1), "a linked revision: {text}");
+    assert!(text.contains(&format!("{name} is neither a folder")), "{text}");
+    std::fs::remove_file(root.join(&name)).unwrap();
+
+    std::fs::rename(root.join("runs"), root.join("elsewhere/runs")).unwrap();
+    std::os::unix::fs::symlink(root.join("elsewhere/runs"), root.join("runs")).unwrap();
+    let (exit, text) = code(&root, None);
+    assert_eq!(exit, Some(1), "runs itself linked: {text}");
+    assert!(text.contains("runs is a link"), "{text}");
 }
 
 #[test]
