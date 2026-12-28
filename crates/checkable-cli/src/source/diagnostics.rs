@@ -96,7 +96,7 @@ impl Issue {
             "core_download_failed" => (
                 "retry_or_use_local_release",
                 "Check the connection and run the command again. Or unpack the release yourself and give its folder with --from.",
-                "installing-the-core",
+                "starting-a-source-with-datasets",
             ),
             "output_not_empty" => (
                 "choose_empty_directory",
