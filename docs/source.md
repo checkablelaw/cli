@@ -124,7 +124,7 @@ check source manifest &&
 check source build --json
 ```
 
-`init` tests the invented example before reporting success. It writes `Source.toml` and `Source.lock` once at the root. Look in `datasets/examplia/` for `Dataset.toml`, `retrieval.toml`, `PROVENANCE.md` and `tests/cases.toml`. Git ignores `originals/` and the default `package/` output. Keep downloads out of Git. The built package at `package/datasets/examplia/` still uses `inputs/` internally.
+`init` tests the invented example before reporting success. It writes `Source.toml` and `Source.lock` once at the root. Look in `datasets/examplia/` for `Dataset.toml`, `retrieval.toml`, `PROVENANCE.md` and `tests/cases.toml`. Git keeps the four example files in `originals/EX-LANTERN/`, which no publisher serves, and ignores every other file under `originals/` and the default `package/` output. Keep downloads out of Git. `init` also writes `.github/workflows/source-check.yml`, which runs the pinned Source check on GitHub, and stops if that file is already there. The built package at `package/datasets/examplia/` still uses `inputs/` internally.
 
 ## Add or select a dataset
 

@@ -2,4 +2,9 @@
 rust/target/
 reader/target/
 package/
-/datasets/*/originals/
+/datasets/*/originals/**
+!/datasets/examplia/originals/EX-LANTERN/
+!/datasets/examplia/originals/EX-LANTERN/EX-LANTERN_2023-01-01.pdf
+!/datasets/examplia/originals/EX-LANTERN/EX-LANTERN_2024-01-01.xml
+!/datasets/examplia/originals/EX-LANTERN/EX-LANTERN_2025-01-01.xml
+!/datasets/examplia/originals/EX-LANTERN/manifest.xml

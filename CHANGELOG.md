@@ -10,6 +10,8 @@
 
 A pass says nothing about the rows or the study. `check law` still reads the rows of a run that has `formalisation.json`, and its answers haven't changed. Unlike `run_manifest.py`, `check run` fails on a `__pycache__` folder that holds a file, on a link in place of a file or of a run's folder, and on a `licence` or `report` that names a file outside the run. In a repository, a folder under `revisions/<code>/` is a kept revision whatever its name, so a run moved there doesn't stand in for `runs/<code>/`.
 
+`check source init NAME` now writes `.github/workflows/source-check.yml`, which calls the Source check at `checkablelaw/actions` commit `bb88f96`, and stops if that file is already there. Its `.gitignore` lets Git keep the four invented example files in `datasets/NAME/originals/EX-LANTERN/` and ignores every other file under `originals/`. Before, Git ignored all of `originals/`, so a clone lacked the example files and the Source check failed with `cannot_restore`, because no publisher serves them.
+
 ## [0.5.0-datasets.2]
 
 `check source init NAME` creates and tests a Source with one dataset in `datasets/NAME/`. Use `--package datasets/NAME` to select it for restore, test, reader or build. JSON keeps identical warnings from different datasets separate. Empty and repeated selectors now exit 2.

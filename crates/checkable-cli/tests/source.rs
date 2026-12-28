@@ -809,6 +809,105 @@ esac
     assert_eq!(tree(&desk.source), made);
 }
 
+/// A clone has to hold the invented originals, because no publisher serves them, and nothing else under originals/.
+#[test]
+fn init_lets_git_keep_only_the_example_originals_and_adds_the_pinned_workflow() {
+    const EXAMPLE: [&str; 4] = [
+        "EX-LANTERN_2023-01-01.pdf",
+        "EX-LANTERN_2024-01-01.xml",
+        "EX-LANTERN_2025-01-01.xml",
+        "manifest.xml",
+    ];
+    const WORKFLOW: &str = ".github/workflows/source-check.yml";
+    const CALLER: &str = "name: Source check\non:\n  push:\n  pull_request:\n  workflow_dispatch:\npermissions:\n  \
+                          contents: read\njobs:\n  checkable-law:\n    uses: \
+                          checkablelaw/actions/.github/workflows/source-check.yml@";
+    const TEA: &str = r#"#!/bin/sh
+case "$1" in
+  manifest) echo '{"format":1,"workspace":true,"packages":[{"dataset":"tea","path":"datasets/tea","programs":[]}]}' ;;
+  check-inputs) ;;
+  build-package) mkdir -p "$2" && echo one > "$2/source.json" ;;
+  *) exit 2 ;;
+esac
+"#;
+    let fresh = |label: &str| {
+        let desk = Desk::new(label);
+        fs::remove_dir_all(&desk.source).unwrap();
+        fs::create_dir(&desk.source).unwrap();
+        desk.release("1.0.0", TEA);
+        desk
+    };
+    let desk = fresh("init-git");
+    // Without the developer's own excludes and line endings, and never in a repository that a hook names.
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&desk.source)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_WORK_TREE")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git(&["init", "-q"]);
+    let own = desk.source.join(".github/workflows/ci.yml");
+    fs::create_dir_all(own.parent().unwrap()).unwrap();
+    fs::write(&own, "mine").unwrap();
+    let said = desk.passes(&["init", "tea", "--from", "../source-core-1.0.0"]);
+    assert!(said.contains(&format!("wrote {WORKFLOW}\n")), "{said}");
+    assert!(
+        said.contains("Git keeps the four example files in datasets/tea/originals/EX-LANTERN/"),
+        "{said}"
+    );
+    assert!(!said.contains("Git ignores originals/"), "{said}");
+    assert_eq!(fs::read_to_string(&own).unwrap(), "mine");
+    let workflow = fs::read_to_string(desk.source.join(WORKFLOW)).unwrap();
+    let commit = workflow.strip_prefix(CALLER).and_then(|rest| rest.strip_suffix('\n'));
+    assert!(
+        commit.is_some_and(|c| c.len() == 40 && c.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))),
+        "{workflow}"
+    );
+    for other in [
+        "datasets/tea/originals/EX-LANTERN/other.pdf",
+        "datasets/tea/originals/EX-LANTERN/other.xml",
+        "datasets/tea/originals/another/test.xml",
+        "datasets/tea/originals/loose.xml",
+        "datasets/milk/originals/EX-LANTERN/manifest.xml",
+        "datasets/tea-2/originals/EX-LANTERN/manifest.xml",
+    ] {
+        let path = desk.source.join(other);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "downloaded").unwrap();
+    }
+    git(&["add", "."]);
+    let kept = git(&["ls-files", "-z"]);
+    let kept: Vec<&str> = kept.split_terminator('\0').collect();
+    let originals: Vec<&str> = kept
+        .iter()
+        .copied()
+        .filter(|path| path.contains("/originals/"))
+        .collect();
+    let example: Vec<String> = EXAMPLE
+        .iter()
+        .map(|file| format!("datasets/tea/originals/EX-LANTERN/{file}"))
+        .collect();
+    assert_eq!(originals, example);
+    assert!(kept.contains(&WORKFLOW) && kept.contains(&".gitignore"), "{kept:?}");
+
+    let desk = fresh("init-own-workflow");
+    let own = desk.source.join(WORKFLOW);
+    fs::create_dir_all(own.parent().unwrap()).unwrap();
+    fs::write(&own, "mine").unwrap();
+    let before = tree(&desk.source);
+    let said = desk.stops(1, &["init", "tea", "--from", "../source-core-1.0.0"]);
+    assert!(said.contains(&format!("already here: {WORKFLOW}")), "{said}");
+    assert_eq!(tree(&desk.source), before);
+}
+
 #[test]
 fn install_and_update_explain_where_to_get_a_release() {
     let desk = Desk::new("from");

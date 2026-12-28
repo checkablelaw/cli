@@ -7,7 +7,7 @@ macro_rules! template {
 }
 
 const TEMPLATE: &[(&str, &[u8])] = template![
-    ".gitignore",
+    ".github/workflows/source-check.yml",
     "NOTICE",
     "datasets/examplia/PROVENANCE.md",
     "datasets/examplia/outline.json",
@@ -18,6 +18,7 @@ const TEMPLATE: &[(&str, &[u8])] = template![
     "datasets/examplia/originals/EX-LANTERN/EX-LANTERN_2025-01-01.xml",
     "datasets/examplia/originals/EX-LANTERN/manifest.xml",
 ];
+const WORKFLOW: &str = ".github/workflows/source-check.yml";
 const ATTRIBUTES: &str = ".gitattributes";
 /// The template's rules for the files above, which keep Git from changing their line endings.
 const RULES: &str = include_str!("../../init/.gitattributes");
@@ -39,6 +40,12 @@ pub(super) fn run(cores: &Path, name: &str, from: Option<&Path>, report: &mut Di
         (
             format!("datasets/{name}/Dataset.toml"),
             named(include_str!("../../init/datasets/examplia/Dataset.toml")),
+        ),
+        (
+            ".gitignore".to_owned(),
+            include_str!("../../init/.gitignore")
+                .replace("/datasets/examplia/", &format!("/datasets/{name}/"))
+                .into_bytes(),
         ),
     ];
     for (path, bytes) in TEMPLATE {
@@ -82,7 +89,10 @@ pub(super) fn run(cores: &Path, name: &str, from: Option<&Path>, report: &mut Di
     match done {
         Ok(said) => Ok(format!(
             "{}{said}This dataset is invented. Replace the example and its rights evidence before sharing.\n\
-             Git ignores originals/. Keep downloaded files out of Git.\n{}",
+             Git keeps the four example files in datasets/{name}/originals/EX-LANTERN/, which no publisher serves, and \
+             ignores every other file under originals/. Keep downloaded files out of Git.\n\
+             {WORKFLOW} runs the Source check on GitHub. Change nothing in it: the Registry compares it byte for byte.\n\
+             {}",
             files
                 .iter()
                 .fold(String::new(), |all, (path, _)| all + "wrote " + path + "\n"),
