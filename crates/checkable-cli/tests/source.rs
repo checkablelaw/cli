@@ -27,6 +27,233 @@ struct Desk {
 }
 
 #[test]
+fn restore_checks_the_whole_batch_before_writing() {
+    let desk = Desk::new("restore");
+    let core = CORE.replace(
+        "  *) exit 2",
+        r#"  restore-plan) cat plan ;;
+  restore-check)
+    cat > received
+    cmp received expected || exit 1
+    if grep -Eq 'check_programs|check_relations' plan; then
+      kind=programs
+      if grep -q check_relations plan; then kind=relations; fi
+      if [ "$2" = --place ]; then
+        cmp received checked || exit 1
+        mv checked placed
+        echo "restored $kind"
+      else
+        cp received checked
+        echo "checked $kind"
+      fi
+      exit 0
+    fi
+    echo 'checked documents' ;;
+  restore-verify)
+    data=$(cat)
+    [ "$data" = good ] || exit 1
+    if [ "$4" = --check ]; then echo "verified $3"; else printf %s "$data" > "$3"; echo "restored $3"; fi ;;
+  *) exit 2"#,
+    );
+    let release = desk.release("1.0.0", &core);
+    fs::copy(release.join("Source.lock"), desk.source.join("Source.lock")).unwrap();
+    desk.install();
+    let entries = ["a", "b"].map(|name| format!(r#"{{"id":"inputs/{name}.xml","url":"https://zoek.officielebekendmakingen.nl/{name}.xml","bytes":4,"sha256":"{}"}}"#,Fingerprint::of(b"good").hex()));
+    fs::write(
+        desk.source.join("plan"),
+        format!(r#"{{"format":1,"missing":[{}]}}"#, entries.join(",")),
+    )
+    .unwrap();
+    let inputs = desk.source.join("inputs");
+    fs::create_dir(&inputs).unwrap();
+    assert!(desk.passes(&["restore", "--json"]).contains("inputs/b.xml"));
+    let args = ["restore", "--from-package", "../copy"];
+    let copy = desk.root.join("copy");
+    let json = ["restore", "--from-package", "../copy", "--json"];
+    let unavailable = desk.check(&json);
+    assert_eq!(unavailable.status.code(), Some(2));
+    let report = checkable_seal::parse(&unavailable.stdout).unwrap();
+    let issue = &report.get("diagnostics").unwrap().as_array().unwrap()[0];
+    assert_eq!(issue.get("reason").unwrap().as_str(), Some("package_unavailable"));
+    fs::create_dir_all(copy.join("inputs")).unwrap();
+    fs::write(copy.join("inputs/a.xml"), "good").unwrap();
+    assert!(desk.stops(2, &args).contains("inputs/b.xml"));
+    let missing = desk.check(&json);
+    assert_eq!(missing.status.code(), Some(2));
+    let report = checkable_seal::parse(&missing.stdout).unwrap();
+    let issue = &report.get("diagnostics").unwrap().as_array().unwrap()[0];
+    assert_eq!(issue.get("reason").unwrap().as_str(), Some("missing_file"));
+    assert_eq!(issue.get("path").unwrap().as_str(), Some("inputs/b.xml"));
+    assert!(
+        issue
+            .get("help")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .contains("retry the restore")
+    );
+    assert!(tree(&inputs).is_empty());
+    fs::write(copy.join("inputs/b.xml"), "good\n").unwrap();
+    let oversized = desk.check(&json);
+    assert_eq!(oversized.status.code(), Some(1));
+    let report = checkable_seal::parse(&oversized.stdout).unwrap();
+    assert_eq!(
+        report.get("text").unwrap().as_str().unwrap().trim(),
+        "inputs/b.xml: expected 4 bytes"
+    );
+    assert!(tree(&inputs).is_empty());
+    fs::write(copy.join("inputs/b.xml"), "evil").unwrap();
+    desk.stops(1, &args);
+    assert!(tree(&inputs).is_empty());
+    fs::write(copy.join("inputs/b.xml"), "good").unwrap();
+    fs::rename(copy.join("inputs"), copy.join("real")).unwrap();
+    std::os::unix::fs::symlink("real", copy.join("inputs")).unwrap();
+    desk.stops(2, &args);
+    fs::remove_file(copy.join("inputs")).unwrap();
+    fs::rename(copy.join("real"), copy.join("inputs")).unwrap();
+    desk.stops(2, &["restore", "--from-package", "../copy", "--fetch"]);
+    assert!(tree(&inputs).is_empty());
+    let plan = desk.source.join("plan");
+    for flags in [
+        r#""format":1,"check_documents":true"#,
+        r#""format":2"#,
+        r#""format":2,"check_documents":false"#,
+        r#""format":3"#,
+        r#""format":3,"check_relations":false"#,
+        r#""format":3,"check_relations":true,"check_programs":true"#,
+        r#""format":2,"check_documents":true,"check_relations":true"#,
+        r#""format":1,"check_programs":true"#,
+        r#""format":4"#,
+        r#""format":4,"check_programs":false"#,
+        r#""format":4,"check_programs":true,"check_documents":true"#,
+    ] {
+        fs::write(&plan, format!(r#"{{{flags},"missing":[]}}"#)).unwrap();
+        desk.stops(2, &args);
+    }
+    let documents = |missing: &str| {
+        fs::write(
+            &plan,
+            format!(r#"{{"format":2,"check_documents":true,"missing":[{missing}]}}"#),
+        )
+        .unwrap();
+    };
+    documents(&entries.join(","));
+    desk.passes(&["restore"]);
+    assert!(!desk.source.join("received").exists());
+    let expected = desk.source.join("expected");
+    fs::write(&expected, "").unwrap();
+    desk.stops(1, &args);
+    assert!(tree(&inputs).is_empty());
+    fs::write(&expected, "4\tinputs/a.xml\ngood4\tinputs/b.xml\ngood").unwrap();
+    desk.passes(&args);
+    for name in ["a.xml", "b.xml"] {
+        assert_eq!(fs::read(inputs.join(name)).unwrap(), b"good");
+    }
+    documents("");
+    desk.stops(1, &args);
+    desk.stops(1, &["restore"]);
+    fs::write(&expected, "").unwrap();
+    desk.passes(&args);
+
+    let placed = desk.source.join("placed");
+    let relations = |missing: &str| {
+        fs::write(
+            &plan,
+            format!(r#"{{"format":3,"check_relations":true,"missing":[{missing}]}}"#),
+        )
+        .unwrap();
+    };
+    relations("");
+    desk.passes(&args);
+    assert_eq!(fs::read(&placed).unwrap(), b"");
+    fs::remove_file(&placed).unwrap();
+    relations(&entries[0].replace("a.xml", "dossier-99001.json"));
+    fs::write(copy.join("inputs/dossier-99001.json"), "good").unwrap();
+    desk.stops(1, &args);
+    assert!(!placed.exists());
+    let answer = "4\tinputs/dossier-99001.json\ngood";
+    fs::write(&expected, answer).unwrap();
+    desk.passes(&args);
+    assert_eq!(fs::read(&placed).unwrap(), answer.as_bytes());
+    assert!(!inputs.join("dossier-99001.json").exists());
+    fs::remove_file(&placed).unwrap();
+    fs::write(&expected, "").unwrap();
+
+    fs::write(
+        desk.source.join("Source.toml"),
+        r#"{"format":1,"packages":[{"path":".","programs":[{"use":"records","command":["reader"]}]}]}"#,
+    )
+    .unwrap();
+    let programs = |missing: &str| {
+        fs::write(
+            &plan,
+            format!(r#"{{"format":4,"check_programs":true,"missing":[{missing}]}}"#),
+        )
+        .unwrap();
+    };
+    programs("");
+    desk.passes(&["restore"]);
+    assert!(!placed.exists());
+    fs::remove_file(desk.source.join("checked")).unwrap();
+    desk.passes(&args);
+    assert_eq!(fs::read(&placed).unwrap(), b"");
+    fs::remove_file(&placed).unwrap();
+    for name in ["a.xml", "b.xml"] {
+        fs::remove_file(inputs.join(name)).unwrap();
+    }
+    programs(&entries.join(","));
+    desk.stops(1, &args);
+    assert!(!placed.exists());
+    let stream = "4\tinputs/a.xml\ngood4\tinputs/b.xml\ngood";
+    fs::write(expected, stream).unwrap();
+    desk.passes(&args);
+    assert_eq!(fs::read(placed).unwrap(), stream.as_bytes());
+    assert!(tree(&inputs).is_empty());
+}
+
+#[test]
+fn source_advice_survives_old_records_and_translated_diagnostics() {
+    let desk = Desk::new("advice");
+    let records = r#"
+        printf 'dates differ\tX\tissued_on 2099-05-01, 2099-05-02\n'
+        printf 'no ground for the rights\trights.evidence\n'
+        printf 'status\tX\tcurrent\n'
+        printf 'own check, not reviewed\treader\n'"#;
+    let report = r#"
+        printf '%s' '{"version":1,"diagnostics":[
+            {"severity":"warning","code":"no_check_of_its_own","message":"Geen eigen controle"},
+            {"severity":"warning","code":"first_day_not_compared_with_the_file","message":"Begindag niet vergeleken"},
+            {"severity":"warning","code":"future_advice","message":"Extra aandachtspunt"},
+            {"severity":"warning","code":"dates_differ","message":"Afwijking\tY\tissued_on 2099-06-01, 2099-06-02"}
+        ]}' > "$CHECKABLE_DIAGNOSTICS"
+        mkdir -p"#;
+    let core = CORE
+        .replace("echo \"ok facts.json\"", records)
+        .replace("mkdir -p", report);
+    let release = desk.release("1.0.0", &core);
+    fs::copy(release.join("Source.lock"), desk.source.join("Source.lock")).unwrap();
+    desk.install();
+    let json = desk.passes(&["test", "--json"]);
+    let report = checkable_seal::parse(json.as_bytes()).unwrap();
+    let warnings = report.get("warnings").unwrap().as_array().unwrap();
+    let expected = [
+        ("dates_differ", "dates differ\tX\tissued_on 2099-05-01, 2099-05-02"),
+        ("no_ground_for_the_rights", "no ground for the rights\trights.evidence"),
+        ("own_check_not_reviewed", "own check, not reviewed\treader"),
+        ("no_check_of_its_own", "Geen eigen controle"),
+        ("first_day_not_compared_with_the_file", "Begindag niet vergeleken"),
+        ("future_advice", "Extra aandachtspunt"),
+        ("dates_differ", "Afwijking\tY\tissued_on 2099-06-01, 2099-06-02"),
+    ];
+    assert_eq!(warnings.len(), expected.len());
+    for (warning, (reason, message)) in warnings.iter().zip(expected) {
+        assert_eq!(warning.get("reason").unwrap().as_str(), Some(reason));
+        assert_eq!(warning.get("message").unwrap().as_str(), Some(message));
+        assert_ne!(warning.get("recovery").unwrap().as_str(), Some("stop"));
+    }
+}
+
+#[test]
 fn a_core_report_adds_context_but_cannot_reverse_a_failure() {
     let desk = Desk::new("channel");
     let core = CORE.replace("echo \"ok facts.json\"", r#"
@@ -200,6 +427,8 @@ fn an_installed_core_tests_and_builds_without_its_release() {
     desk.install();
     fs::remove_dir_all(desk.root.join("source-core-1.0.0")).unwrap();
     assert!(desk.passes(&["install"]).contains("already installed"));
+    desk.passes(&["test", "--package", "."]);
+    desk.stops(2, &["test", "--package", ""]);
 
     let before = tree(&desk.source);
     assert!(
@@ -541,7 +770,47 @@ fn an_install_removes_what_a_killed_one_left() {
 }
 
 #[test]
-fn from_belongs_to_install_and_update() {
+fn init_tests_the_named_dataset_and_never_overwrites_existing_files() {
+    let desk = Desk::new("init");
+    fs::remove_dir_all(&desk.source).unwrap();
+    fs::create_dir(&desk.source).unwrap();
+    let release = desk.release("1.0.0", r#"#!/bin/sh
+case "$1" in
+  manifest) grep -Fxq 'datasets = ["tea"]' Source.toml || exit 1
+    echo '{"format":1,"workspace":true,"packages":[{"dataset":"tea","path":"datasets/tea","programs":[]}]}' ;;
+  check-inputs) grep -Fxq 'name = "tea"' Dataset.toml && test -f retrieval.toml && test -f PROVENANCE.md && test -f tests/cases.toml || exit 1 ;;
+  build-package) mkdir -p "$2" && echo one > "$2/source.json" ;;
+  *) exit 2 ;;
+esac
+"#);
+    let init = ["init", "tea", "--from", "../source-core-1.0.0"];
+    fs::write(desk.source.join("README.md"), "mine").unwrap();
+    let before = tree(&desk.source);
+    desk.stops(2, &["init", "../outside", "--from", "../source-core-1.0.0"]);
+    desk.stops(1, &["init", "other", "--from", "../source-core-1.0.0"]);
+    assert_eq!(tree(&desk.source), before);
+    let link = desk.source.join("datasets");
+    std::os::unix::fs::symlink(&desk.root, &link).unwrap();
+    desk.stops(1, &init);
+    assert!(!desk.root.join("tea").exists());
+    fs::remove_file(link).unwrap();
+    desk.passes(&init);
+    assert_eq!(
+        fs::read(desk.source.join("Source.lock")).unwrap(),
+        fs::read(release.join("Source.lock")).unwrap()
+    );
+    let made = tree(&desk.source);
+    assert!(
+        !made
+            .keys()
+            .any(|p| p.ends_with("datasets/tea/Source.lock") || p.components().any(|c| c.as_os_str() == "inputs"))
+    );
+    desk.stops(1, &init);
+    assert_eq!(tree(&desk.source), made);
+}
+
+#[test]
+fn install_and_update_explain_where_to_get_a_release() {
     let desk = Desk::new("from");
     for (word, page) in [("install", "/releases/tag/v1.0.0"), ("update", "/releases")] {
         let said = desk.stops(2, &[word]);
@@ -731,6 +1000,8 @@ fn a_workspace_tests_and_builds_every_package_with_one_reader_and_one_lock() {
     assert!(desk.root.join("out/packages/en").exists() && !desk.root.join("out/packages/nl").exists());
     let said = desk.stops(2, &["test", "--package", "en"]);
     assert!(said.contains("it holds packages/nl, packages/en"), "{said}");
+    desk.stops(2, &["build", "--package", nl, "--package", en, "../ambiguous"]);
+    assert!(!desk.root.join("ambiguous").exists());
 
     fs::write(desk.source.join(en).join("facts.json"), "broken").unwrap();
     let said = desk.stops(1, &["test"]);
@@ -745,6 +1016,63 @@ fn a_workspace_tests_and_builds_every_package_with_one_reader_and_one_lock() {
 }
 
 #[test]
+fn the_manifest_keeps_identical_advice_and_original_names_separate() {
+    let desk = Desk::new("datasets");
+    let core = CORE
+        .replace(
+            "echo \"ok facts.json\"",
+            r#"printf 'no check of its own\tsame advice\n'"#,
+        )
+        .replace(
+            "  *) exit 2",
+            r#"  restore-plan) cat plan ;;
+  *) exit 2"#,
+        );
+    let release = desk.release("1.0.0", &core);
+    fs::copy(release.join("Source.lock"), desk.source.join("Source.lock")).unwrap();
+    desk.install();
+    fs::write(
+        desk.source.join("Source.toml"),
+        r#"{"format":1,"workspace":true,"packages":[
+        {"dataset":"a","path":"datasets/a","programs":[]},
+        {"dataset":"b","path":"datasets/b","programs":[]}] }"#,
+    )
+    .unwrap();
+    for name in ["a", "b"] {
+        let dir = desk.source.join("datasets").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("facts.json"), name).unwrap();
+        fs::write(
+            dir.join("plan"),
+            format!(
+                r#"{{"format":1,"missing":[{{"id":"inputs/file.xml","url":"local","bytes":1,"sha256":"{}"}}]}}"#,
+                Fingerprint::of(name.as_bytes()).hex()
+            ),
+        )
+        .unwrap();
+    }
+    for command in ["test", "build", "restore"] {
+        let json = desk.passes(&[command, "--json"]);
+        let report = checkable_seal::parse(json.as_bytes()).unwrap();
+        let packages = report.get("packages").unwrap().as_array().unwrap();
+        assert_eq!(packages.len(), 2, "{json}");
+        for (index, name) in ["a", "b"].into_iter().enumerate() {
+            assert_eq!(packages[index].get("dataset").unwrap().as_str(), Some(name));
+            if command == "restore" {
+                let file = &packages[index].get("missing").unwrap().as_array().unwrap()[0];
+                assert_eq!(
+                    file.get("path").unwrap().as_str().unwrap(),
+                    format!("datasets/{name}/originals/file.xml")
+                );
+            } else if command == "test" {
+                let warning = &report.get("warnings").unwrap().as_array().unwrap()[index];
+                assert_eq!(warning.get("dataset").unwrap().as_str(), Some(name));
+            }
+        }
+    }
+}
+
+#[test]
 fn a_build_in_which_one_package_fails_leaves_none() {
     let desk = Desk::new("half");
     for path in ["nl", "en"] {
@@ -752,7 +1080,11 @@ fn a_build_in_which_one_package_fails_leaves_none() {
     }
     fs::write(desk.source.join("nl/facts.json"), "nl").unwrap();
     desk.names(&[("nl", ""), ("en", "")]);
-    desk.release("1.0.0", &CORE.replace("mkdir", "[ -f facts.json ] || exit 1; mkdir"));
+    let core = CORE.replace("mkdir", "[ -f facts.json ] || exit 1; mkdir").replace(
+        "echo \"built in $2\"",
+        "echo \"built proef 1.0 in $2\"; printf 'pin\\trolled-back\\n'",
+    );
+    desk.release("1.0.0", &core);
     fs::copy(
         desk.root.join("source-core-1.0.0/Source.lock"),
         desk.source.join("Source.lock"),
@@ -761,9 +1093,15 @@ fn a_build_in_which_one_package_fails_leaves_none() {
     desk.install();
     let said = desk.stops(1, &["build"]);
     assert!(said.starts_with("nl:\n") && said.ends_with("en:\n"), "{said}");
+    assert!(!said.contains("built proef") && !said.contains("rolled-back"), "{said}");
+    let failed = desk.check(&["build", "--json"]);
+    assert_eq!(failed.status.code(), Some(1));
+    let json = String::from_utf8(failed.stdout).unwrap();
+    assert!(!json.contains("built proef") && !json.contains("rolled-back"), "{json}");
+    assert!(json.contains(r#""packages":[]"#), "{json}");
     assert!(tree(&desk.source.join("package")).is_empty());
     fs::write(desk.source.join("en/facts.json"), "en").unwrap();
-    desk.passes(&["build"]);
+    assert_eq!(desk.passes(&["build"]).matches("built proef").count(), 2);
 }
 
 #[test]
@@ -789,7 +1127,7 @@ fn a_package_that_stops_a_command_leaves_what_the_ones_before_it_said() {
     let built = fs::canonicalize(&desk.source).unwrap().join("package/nl");
     let test = "nl:\nedition not read nl\n".to_string();
     let build = format!(
-        "{test}built in {0}\n{0} is empty again, because a later package stopped the build\n",
+        "{test}{} is empty again, because a later package stopped the build\n",
         built.display()
     );
     let wrong = "en:\nedition not read en wrong\nwrong case\n";

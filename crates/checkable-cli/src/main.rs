@@ -24,6 +24,7 @@ pub struct Args {
     pub cache: Option<PathBuf>,
     pub standard: Option<PathBuf>,
     pub from: Option<PathBuf>,
+    pub from_package: Option<PathBuf>,
     pub package: Option<PathBuf>,
     pub source: Option<PathBuf>,
     pub pin: Option<String>,
@@ -54,7 +55,16 @@ fn parse(raw: impl Iterator<Item = OsString>) -> Result<Args, Usage> {
             "--cache" => args.cache = Some(path("--cache")?),
             "--standard" => args.standard = Some(path("--standard")?),
             "--from" => args.from = Some(path("--from")?),
-            "--package" => args.package = Some(path("--package")?),
+            "--from-package" if args.from_package.is_none() => args.from_package = Some(path("--from-package")?),
+            "--package" => {
+                let member = path("--package")?;
+                if args.package.is_some() || member.as_os_str().is_empty() {
+                    return Err(Usage(
+                        "Give one dataset path with --package, or omit it for all datasets".into(),
+                    ));
+                }
+                args.package = Some(member);
+            }
             "--source" => args.source = Some(path("--source")?),
             "--text" => args.text = Some(raw.next().ok_or_else(|| Usage("--text needs a file".into()))?.into()),
             "--pin" => args.pin = Some(raw.next().ok_or_else(|| Usage("--pin needs a fingerprint".into()))?),
@@ -115,6 +125,11 @@ fn run(args: &Args) -> Result<Outcome, Usage> {
         if given.is_some() && words.first() != Some(&"source") {
             return Err(Usage(format!("unknown option {option}")));
         }
+    }
+    if args.from_package.is_some() && (words != ["source", "restore"] || args.fetch) {
+        return Err(Usage(
+            "--from-package requires check source restore without --fetch".into(),
+        ));
     }
     if args.text.is_some() && args.source.is_none() {
         return Err(Usage("--text needs --source".into()));

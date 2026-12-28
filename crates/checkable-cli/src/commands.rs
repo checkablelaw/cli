@@ -14,7 +14,7 @@ fn tree() -> Command {
     let package = option(
         "package",
         "DIR",
-        "Select one member by its path in Source.toml (default: all)",
+        "Select one dataset by its manifest path, e.g. datasets/tea (default: all)",
     );
     let release = option(
         "from",
@@ -24,12 +24,14 @@ fn tree() -> Command {
     let file = Arg::new("FILE").required(true);
     let raw = flag("raw", "Print the original text without terminal formatting");
     let records = option("records", "CSV", "Read records from this CSV").require_equals(true);
-    let source = Command::new("source").about("Check or build an existing Source from its root")
-        .after_help("Use only a trusted Source and matching release. After installation, test and build work offline.\nFirst use:\n  check docs building-a-source#installing-the-core")
+    let source = Command::new("source").about("Create, check or build a Source from its root")
+        .after_help("From an empty folder with a trusted dataset core in ../release:\n  check source init tea --from ../release\n  check source build --package datasets/tea\nIn an existing Source, install the matching core and run check source manifest to see dataset paths.")
+        .subcommand(Command::new("init").about("Create and test a Source with one invented dataset offline").arg(Arg::new("NAME").required(true).help("First dataset name, e.g. tea")).arg(release.clone()).arg(cache.clone()).after_help("Use an empty folder. Supply a trusted core with --from unless Source.lock already pins an installed core.\n  check source init tea --from ../release"))
         .subcommand(Command::new("lock").about("Inspect Source.lock as JSON without running the core").arg(Arg::new("-").help("Read a lock from stdin")))
         .subcommand(Command::new("install").about("Install the core pinned by Source.lock. No download.").arg(release.clone()).arg(cache.clone()).after_help("If Source.lock is missing, restore it unchanged from a trusted release.\nFor the guide's unpacked 0.19.0 release, run:\n  check source install --from ../source-core-0.19.0\n  check source test"))
         .subcommand(Command::new("test").about("Check files and expected answers offline").arg(package.clone()).arg(cache.clone()).after_help("If bytes differ, restore a trusted original or stop. Never rewrite digests to pass."))
         .subcommand(Command::new("build").about("Build checked packages offline").arg(Arg::new("FOLDER").help("New or empty destination (default: package)")).arg(package.clone()).arg(cache.clone()).after_help("Keep existing packages intact. For a fresh directory:\n  check source build package-new --json\nGuide:\n  check docs building-a-source#reusing-the-core-offline"))
+        .subcommand(Command::new("restore").about("List missing originals offline. Verify all before restoring any.").arg(package.clone()).arg(cache.clone()).arg(flag("fetch", "Download missing XML from supported publishers")).arg(option("from-package", "DIR", "Restore one dataset from a built package containing source.json and inputs/").conflicts_with("fetch")))
         .subcommand(Command::new("reader").about("Build only the Source's Rust reader offline").arg(package).arg(cache.clone()))
         .subcommand(Command::new("manifest").about("Inspect Source.toml through the installed core as JSON").arg(cache.clone()))
         .subcommand(Command::new("update").about("Compare cores and change the lock. Not a repair command.").arg(release.required(true)).arg(cache.clone()));

@@ -36,6 +36,9 @@ icu_segmenter 2.4.0	031d9e89f6a3fd26a14491e090729d46094328fd	https://github.com/
 icu_segmenter_data 2.4.0	031d9e89f6a3fd26a14491e090729d46094328fd	https://github.com/unicode-org/icu4x	utils/calendrical_calculations/LICENSE
 is_ci 1.2.0	5e7959455a90cf9a00cafbbd533ea25d747a07d3	https://github.com/zkat/is_ci	-
 itoa 1.0.19	9339ca99a43c550b5ee36e2afe524d1c90413461	https://github.com/dtolnay/itoa	-
+jiff 1.1.1	eaac039b8afb99d2a774661e63bc4ffac53f27a4	https://github.com/BurntSushi/jiff	-
+jiff-core 1.1.1	eaac039b8afb99d2a774661e63bc4ffac53f27a4	https://github.com/BurntSushi/jiff	-
+jiff-tzdb 1.0.0	3b1bdf9d787e23ae840cf32e765caac32b7ad8ee	https://github.com/BurntSushi/jiff	-
 libc 0.2.172	a5eab581f9c9c03f29e3edd4a4d4f850d748f2e9	https://github.com/rust-lang/libc	-
 libc 0.2.192	898887761a5cc756e40aedf055397feb7a77adce	https://github.com/rust-lang/libc	-
 linux-raw-sys 0.12.1	0e2918cf3e366d9c923d4ca05f169b49d826db56	https://github.com/sunfishcode/linux-raw-sys	-

@@ -43,11 +43,6 @@ jobs:
           vlrs $VLRS_REF
           vcrs $VCRS_REF
           EOF
-      - name: Give the standard's checker its Python environment
-        run: |
-          python3 -m venv "$RUNNER_TEMP/vlrs-venv"
-          "$RUNNER_TEMP/vlrs-venv/bin/pip" install --quiet 'jsonschema>=4.23'
-          echo "VLRS_VENV=$RUNNER_TEMP/vlrs-venv" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy

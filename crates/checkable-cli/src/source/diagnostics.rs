@@ -15,6 +15,8 @@ use std::path::{Component, Path, PathBuf};
 #[error("{message}")]
 pub(crate) struct Issue {
     reason: String,
+    warning: bool,
+    dataset: Option<String>,
     path: Option<PathBuf>,
     message: String,
     declaration: Option<Box<Declaration>>,
@@ -33,10 +35,20 @@ impl Issue {
     pub(crate) fn new(reason: &str, path: Option<PathBuf>, message: String) -> Self {
         Self {
             reason: reason.into(),
+            warning: false,
+            dataset: None,
             path,
             message,
             declaration: None,
         }
+    }
+
+    pub(super) fn for_package(mut self, package: &Package) -> Self {
+        self.dataset = package
+            .dataset
+            .clone()
+            .or_else(|| (package.path != Path::new(".")).then(|| package.path.to_string_lossy().into_owned()));
+        self
     }
 
     pub(crate) fn advice(&self) -> (&'static str, &'static str, &'static str) {
@@ -55,6 +67,11 @@ impl Issue {
                 "preserve_cache_and_check_original",
                 "Keep the cached file for inspection. Check a trusted original in a separate cache or stop.",
                 "fetching-the-publishers-file",
+            ),
+            "package_unavailable" => (
+                "stop",
+                "Check the folder after --from-package. Use a trusted package with a readable inputs/ folder and no links.",
+                "recovering-from-a-failed-installation",
             ),
             "own_digest_mismatch" | "publisher_digest_mismatch" | "missing_file" => (
                 "restore_trusted_copy_or_stop",
@@ -86,10 +103,12 @@ impl Issue {
                 "Do not rely on this edition for citations.",
                 "reusing-the-core-offline",
             ),
-            "no_check_of_its_own"
-            | "first_day_not_compared_with_the_file"
-            | "days_rest_on_your_statement"
-            | "absence_rests_on_parts_without_law" => (
+            "no_ground_for_the_rights" => (
+                "review_rights_evidence",
+                "Check the licence or other legal basis before reusing these files.",
+                "building-with-a-locked-core",
+            ),
+            _ if self.warning => (
                 "review_publisher_evidence",
                 "Compare this claim with the publisher before relying on it.",
                 "building-with-a-locked-core",
@@ -102,7 +121,10 @@ impl Issue {
         }
     }
 
-    fn help(&self, cache: Option<&Path>) -> String {
+    fn help(&self, cache: Option<&Path>, restoring: bool) -> String {
+        if restoring && self.reason == "missing_file" {
+            return "Use a complete trusted package and retry the restore. Do not change the digests.".into();
+        }
         let (action, advice, _) = self.advice();
         let mut help = advice.to_owned();
         if matches!(
@@ -130,9 +152,12 @@ impl Issue {
             ),
             ("message", Value::str(&self.message)),
             ("recovery", Value::str(action)),
-            ("help", Value::String(self.help(cache))),
+            ("help", Value::String(self.help(cache, check == "restore"))),
             ("guide", docs::guide(anchor)),
         ]);
+        if let Some(dataset) = &self.dataset {
+            value.set("dataset", Value::str(dataset));
+        }
         if let Some(Declaration { file, line, column, .. }) = self.declaration.as_deref() {
             value.set(
                 "declaration",
@@ -146,11 +171,11 @@ impl Issue {
         value
     }
 
-    fn show(&self, screen: &Screen, args: &crate::Args, warning: bool) -> String {
+    fn show(&self, screen: &Screen, args: &crate::Args) -> String {
         let local_lock = self.reason == "missing_lock" && self.path.as_deref() == Some(Path::new(super::LOCK));
         let wrong_folder = local_lock && matches!(Path::new("Source.toml").try_exists(), Ok(false));
         let (_, _, mut anchor) = self.advice();
-        let mut help = self.help(args.cache.as_deref());
+        let mut help = self.help(args.cache.as_deref(), args.from_package.is_some());
         let title = match self.reason.as_str() {
             "missing_lock" if wrong_folder => {
                 anchor = "starting-from-the-template";
@@ -162,17 +187,24 @@ impl Issue {
                 "Source.lock is missing"
             }
             "missing_lock" => "Release lock is missing",
+            "package_unavailable" => "Cannot read the restore package",
+            "missing_file" if args.from_package.is_some() => "File missing from the restore package",
             "missing_file" => "Input file is missing",
             "cached_core_mismatch" => "Cached core has changed",
             "core_not_installed" => "Source core is not installed",
             "output_not_empty" => "Output folder is not empty",
             "own_digest_mismatch" | "publisher_digest_mismatch" => "Input fingerprint differs",
             "edition_not_read" => "Edition not read",
-            _ if warning => "Source warning",
+            _ if self.warning => "Source warning",
             _ => "Source check stopped",
         };
         let mut result = String::new();
-        let heading = screen.style(if warning { "1;33" } else { "1;31" }, title);
+        if let Some(dataset) = &self.dataset
+            && self.path.is_none()
+        {
+            let _ = writeln!(result, "{}", screen.style("1", &literal(dataset)));
+        }
+        let heading = screen.style(if self.warning { "1;33" } else { "1;31" }, title);
         let fields: Vec<_> = self.message.split('\t').collect();
         if let ["edition not read", edition, _, detail, cause, effect] = fields.as_slice() {
             let _ = writeln!(
@@ -182,6 +214,8 @@ impl Issue {
                 screen.wrap("  ", &literal(&format!("{detail} ({})", cause.replace('_', " ")))),
                 screen.wrap("  ", &literal(effect))
             );
+        } else if self.warning {
+            let _ = writeln!(result, "{heading}\n{}", screen.wrap("  ", &literal(&fields.join(": "))));
         } else {
             let _ = writeln!(result, "{heading}");
             if !matches!(
@@ -219,9 +253,12 @@ impl Issue {
         result
     }
 
-    pub(crate) fn render(&self, warning: bool, source: Option<&crate::Args>) -> String {
+    pub(crate) fn render(&self, source: Option<&crate::Args>) -> String {
         let (_, _, anchor) = self.advice();
-        let help = self.help(source.and_then(|args| args.cache.as_deref()));
+        let help = self.help(
+            source.and_then(|args| args.cache.as_deref()),
+            source.is_some_and(|args| args.from_package.is_some()),
+        );
         if source.is_some() && self.declaration.is_none() {
             let mut result = String::new();
             let fields: Vec<_> = self.message.split('\t').collect();
@@ -259,7 +296,7 @@ impl Issue {
             .with_wrap_lines(source.is_none())
             .with_width(96)
             .with_context_lines(0);
-        if warning {
+        if self.warning {
             diagnostic = diagnostic.with_severity(miette::Severity::Warning);
         }
         if let Some(Declaration { file, span, text, .. }) = self.declaration.as_deref() {
@@ -281,17 +318,16 @@ impl Issue {
 pub(super) struct Diagnostics {
     errors: Vec<Issue>,
     warnings: Vec<Issue>,
-    packages: Vec<Value>,
+    pub(super) packages: Vec<Value>,
 }
 
 impl Diagnostics {
-    pub(super) fn built(&mut self, path: &Path) {
+    pub(super) fn built(&mut self, package: &Package, path: &Path) {
         if let Ok(bytes) = fs::read(path.join("source.json")) {
             let pin = format!("sha256:{}", Fingerprint::of(&bytes).hex());
-            self.packages.push(object(vec![
-                ("path", Value::str(&path.to_string_lossy())),
-                ("pin", Value::String(pin)),
-            ]));
+            let mut result = package.result(path);
+            result.set("pin", Value::String(pin));
+            self.packages.push(result);
         }
     }
 
@@ -318,7 +354,13 @@ impl Diagnostics {
             .as_ref()
             .and_then(|s| s.0.canonicalize().ok())
             .map(|p| p.join("diagnostics.json"));
-        let answer = invoke(core, &package.under(root), args, channel.as_deref())?;
+        let answer = invoke(
+            core,
+            &package.under(root),
+            args,
+            channel.as_deref(),
+            std::process::Stdio::null(),
+        )?;
         let report = channel
             .filter(|p| p.is_file() && !p.is_symlink())
             .and_then(|p| fs::read(p).ok())
@@ -385,14 +427,20 @@ impl Diagnostics {
                 }
             })
         };
-        let mut issue = Issue::new(code, path, message.to_owned());
+        let mut issue = Issue::new(code, path, message.to_owned()).for_package(package);
+        issue.warning = warning;
         if matches!(code, "own_digest_mismatch" | "publisher_digest_mismatch")
             && let Some(name) = local.and_then(Path::to_str)
         {
-            let file = if package.path == Path::new(".") {
-                PathBuf::from("Source.toml")
+            let (file, name) = if package.dataset.is_some() {
+                (
+                    package.path.join("Dataset.toml"),
+                    name.replacen("originals/", "inputs/", 1),
+                )
+            } else if package.path == Path::new(".") {
+                (PathBuf::from("Source.toml"), name.to_owned())
             } else {
-                package.path.join("Source.toml")
+                (package.path.join("Source.toml"), name.to_owned())
             };
             if let Ok(text) = fs::read_to_string(&file) {
                 let entry = format!("path = \"{name}\"");
@@ -418,7 +466,7 @@ impl Diagnostics {
         }
     }
 
-    // Core 0.19.0 only emits tab-separated records. Never infer a repair from arbitrary prose.
+    // Older cores only emit tab-separated records. Never infer a repair from arbitrary prose.
     fn legacy(&mut self, package: &Package, text: &str, failed: bool, destination: Option<&Path>) {
         for line in text.lines() {
             let fields: Vec<_> = line.split('\t').collect();
@@ -435,8 +483,13 @@ impl Diagnostics {
                 ["edition not read", _, path, ..] => {
                     self.add(package, true, "edition_not_read", Some(path), line, None)
                 }
+                ["own check, not reviewed", _, ..] => {
+                    self.add(package, true, "own_check_not_reviewed", None, line, None)
+                }
                 [
                     kind @ ("no check of its own"
+                    | "dates differ"
+                    | "no ground for the rights"
                     | "first day not compared with the file"
                     | "days rest on your statement"
                     | "absence rests on parts without law"),
@@ -497,20 +550,35 @@ impl Diagnostics {
                                         .as_ref()
                                         .is_some_and(|p| line == format!("{} is not an empty folder", p.display()))
                                 || line.split_once('\t').is_some_and(|(code, path)| {
-                                    code == i.reason && i.path.as_deref() == Some(Path::new(path))
+                                    code == i.reason
+                                        && (i.path.as_deref() == Some(Path::new(path))
+                                            || i.dataset.as_ref().zip(path.strip_prefix("inputs/")).is_some_and(
+                                                |(name, file)| {
+                                                    i.path.as_ref()
+                                                        == Some(
+                                                            &Path::new("datasets")
+                                                                .join(name)
+                                                                .join("originals")
+                                                                .join(file),
+                                                        )
+                                                },
+                                            ))
                                 })
                         })
                 })
                 .map(|line| {
-                    if screen.is_none() {
+                    let Some(screen) = &screen else {
                         return line.to_owned();
-                    }
+                    };
                     let clean = line
                         .trim_end_matches('\n')
                         .split('\t')
                         .map(literal)
                         .collect::<Vec<_>>()
                         .join("\t");
+                    if code != 0 {
+                        return screen.wrap("", &clean.replace('\t', ": ")) + "\n";
+                    }
                     clean + "\n"
                 })
                 .collect::<String>()
@@ -520,9 +588,9 @@ impl Diagnostics {
             if self.errors.is_empty() {
                 self.errors.push(Issue::new("source_error", None, text.clone()));
                 err = if let Some(screen) = &screen {
-                    self.errors[0].show(screen, args, false)
+                    self.errors[0].show(screen, args)
                 } else if std::io::stderr().is_terminal() {
-                    self.errors[0].render(false, Some(args))
+                    self.errors[0].render(Some(args))
                 } else if code == 2 {
                     format!("check: {text}\n")
                 } else {
@@ -541,8 +609,8 @@ impl Diagnostics {
                         .any(|other| other.path == issue.path && other.advice() == issue.advice())
                     {
                         err += &match &screen {
-                            Some(screen) => issue.show(screen, args, false),
-                            None => issue.render(false, Some(args)),
+                            Some(screen) => issue.show(screen, args),
+                            None => issue.render(Some(args)),
                         };
                     } else if screen.is_some() {
                         err.push_str("Both recorded fingerprints differ.\n");
@@ -576,8 +644,10 @@ impl Diagnostics {
                         .collect(),
                 ),
             );
-            if let [package] = self.packages.as_slice() {
-                value.set("pin", package.get("pin").unwrap().clone());
+            if let [package] = self.packages.as_slice()
+                && let Some(pin) = package.get("pin")
+            {
+                value.set("pin", pin.clone());
             }
             value.set("packages", Value::Array(self.packages));
             err.clear();
@@ -586,7 +656,7 @@ impl Diagnostics {
             let mut out = if code == 0 { terminal(&[]) } else { String::new() };
             if let Some(screen) = &screen
                 && code == 0
-                && matches!(check, "test" | "build")
+                && matches!(check, "init" | "test" | "build")
             {
                 let mut shown = String::new();
                 let status = if self.warnings.is_empty() {
@@ -598,6 +668,15 @@ impl Diagnostics {
                 for line in out.lines() {
                     let fields: Vec<_> = line.split('\t').collect();
                     match fields.as_slice() {
+                        [line] if line.starts_with("wrote ") => {
+                            let _ = writeln!(shown, "  {line}");
+                        }
+                        [line] if line.starts_with("datasets/") && line.ends_with(':') => {
+                            let _ = writeln!(shown, "\n{}", screen.style("1", line));
+                        }
+                        [line] if line.starts_with("passed with source-core ") => {
+                            let _ = writeln!(shown, "\n{}", screen.wrap("", line));
+                        }
                         ["ok", path, details @ ..] => {
                             let mark = if details.contains(&"not read") {
                                 screen.style("1;33", "?")
@@ -636,12 +715,12 @@ impl Diagnostics {
             };
             let stream = if code == 0 { &mut out } else { &mut err };
             for warning in self.warnings {
-                if warning.reason == "edition_not_read" || !text.contains(&warning.message) {
+                if warning.reason == "edition_not_read" || !text.lines().any(|line| line == warning.message) {
                     if let Some(screen) = &screen {
                         stream.push('\n');
-                        *stream += &warning.show(screen, args, true);
+                        *stream += &warning.show(screen, args);
                     } else {
-                        *stream += &warning.render(true, interactive.then_some(args));
+                        *stream += &warning.render(interactive.then_some(args));
                     }
                 }
             }

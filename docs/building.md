@@ -82,15 +82,14 @@ checkablelaw/
 
 The tests of `check source` build a small reader with Rust 1.88, so run `rustup toolchain install 1.88 --profile minimal` once. The test of `NOTICE` reads the licence texts of the Rust that releases are built with, so also run `rustup toolchain install 1.88.0 --profile minimal --component rust-src`.
 
-From VLRS they read `core.md`, `schema/`, `releases/0.1.0-beta.1/`, `vectors/nl/` and `vectors/rows/`, the runs `runs/ca/`, `runs/ca-on/` and `runs/nl/`, `examples/level-1/` to `level-3/`, and `checker/` with the publisher's bytes in `checker/cache/`. To compare `check law` with `checker/run`, set `VLRS_VENV` to a Python environment that has jsonschema:
+From VLRS they read `core.md`, `schema/`, `releases/0.1.0-beta.1/`, `vectors/nl/` and `vectors/rows/`, the runs `runs/ca/`, `runs/ca-on/` and `runs/nl/`, `examples/level-1/` to `level-3/`, and the publisher's bytes in `checker/cache/`. The tests use the [recorded answers](comparison.md) of the independent checker. The finding tests start a Rust HTTP server on loopback.
 
 ```
-python3 -m venv /tmp/vlrs-venv && /tmp/vlrs-venv/bin/pip install 'jsonschema>=4.23'
-VLRS_VENV=/tmp/vlrs-venv cargo test
+cargo test --locked --all-targets
 cargo clippy --all-targets
 ```
 
-The tests run SEAL's and VCRS's `vectors/`, hold the built-in schemas and annexes byte for byte equal to the standards' own folders, replay VCRS for PHP's frozen answers, compare `check law` with VLRS's `checker/run` on every folder it reads and on seeded rows that break each rule of core 10.5, and run `check` itself on each kind of file. CI runs them on stable Rust and on 1.88.
+The tests run SEAL's and VCRS's `vectors/`, hold the built-in schemas and annexes byte for byte equal to the standards' own folders, replay VCRS for PHP's frozen answers, compare `check law` with the recorded output of VLRS's `checker/run` on every folder it reads and on seeded rows that break each rule of core 10.5, and run `check` itself on each kind of file. CI runs them on stable Rust and on 1.88.
 
 GitHub is short of Macs. When it finds none for a job in about 15 minutes, it cancels the job before any step runs, and a higher `timeout-minutes` doesn't change that. On `main`, `.github/workflows/retry.yml` then runs the lost job again, up to six attempts in all. It never retries a run in which a check failed. The release workflow has no such retry: use 'Re-run failed jobs' on its page.
 

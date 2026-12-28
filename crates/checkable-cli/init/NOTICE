@@ -1,0 +1,15 @@
+Checkable Law source template
+Copyright 2026 The Checkable Law contributors
+
+Adapted from https://github.com/checkablelaw/source-template for the
+datasets/ layout. Source.toml, Source.lock, .gitignore, .gitattributes
+and each dataset's Dataset.toml, outline.json and tests/cases.toml
+are under the Apache License, Version 2.0:
+https://www.apache.org/licenses/LICENSE-2.0
+
+Each example dataset's originals/, retrieval.toml and PROVENANCE.md are under
+Creative Commons Attribution 4.0 International (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+
+Every law, edition and publisher here is invented. None of it is law, and no
+publisher ever published it.

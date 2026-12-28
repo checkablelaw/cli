@@ -10,6 +10,8 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 mod diagnostics;
+mod init;
+mod restore;
 use diagnostics::Diagnostics;
 pub(crate) use diagnostics::Issue;
 
@@ -47,13 +49,23 @@ struct LockFile {
 /// One package of a Source, as the pinned core reads it from `Source.toml`.
 #[derive(Debug)]
 struct Package {
+    dataset: Option<String>,
     /// Its folder, from the root of the Source: `.` for a Source that is one package.
     path: PathBuf,
     /// The commands of the Source's own programs, each in words, as the core runs them in that folder.
     programs: Vec<Vec<String>>,
+    records_program: bool,
 }
 
 impl Package {
+    fn result(&self, path: &Path) -> Value {
+        let mut value = crate::mcp::object(vec![("path", Value::str(&path.to_string_lossy()))]);
+        if let Some(name) = &self.dataset {
+            value.set("dataset", Value::str(name));
+        }
+        value
+    }
+
     /// This package's folder under `base`.
     fn under(&self, base: &Path) -> PathBuf {
         if self.path == Path::new(".") {
@@ -114,18 +126,18 @@ pub fn run(words: &[&str], args: &Args) -> Result<Outcome, Usage> {
         .join("source-core");
     let from = args.from.as_deref();
     let only = args.package.as_deref();
-    if only.is_some() && !matches!(words, ["test" | "build" | "reader", ..]) {
+    if only.is_some() && !matches!(words, ["test" | "build" | "reader" | "restore", ..]) {
         return Err(Usage(
-            "--package goes with check source test, build and reader: the packages share one Source.lock".into(),
+            "--package goes with check source test, build, restore and reader: the packages share one Source.lock"
+                .into(),
         ));
     }
-    if from.is_some() && !matches!(words, ["install" | "update"]) {
-        return Err(Usage(
-            "--from goes with check source install and check source update".into(),
-        ));
+    if from.is_some() && !matches!(words, ["install" | "update"] | ["init", _]) {
+        return Err(Usage("--from goes with check source init, install and update".into()));
     }
     let mut report = Diagnostics::default();
     let done = match words {
+        ["init", name] => init::run(&cores, name, from, &mut report),
         ["install"] => install(&cores, from),
         ["update"] => match from {
             Some(release) => update(&cores, release, args.cache.as_deref()),
@@ -140,6 +152,7 @@ pub fn run(words: &[&str], args: &Args) -> Result<Outcome, Usage> {
             )))),
         },
         ["test"] => test(&cores, only, &mut report),
+        ["restore"] => restore::run(&cores, args, &mut report),
         ["reader"] => only_reader(&cores, only),
         ["build"] => build(&cores, only, PACKAGE.as_ref(), &mut report),
         ["build", folder] => build(&cores, only, folder.as_ref(), &mut report),
@@ -223,12 +236,35 @@ fn packages(core: &Path, root: &Path, only: Option<&Path>) -> Result<Vec<Package
                     || !path.as_os_str().is_empty() && path.components().all(|c| matches!(c, Component::Normal(_)))
             })
             .ok_or_else(|| wrong("a package's path isn't a folder in this Source"))?;
-        let programs = package
+        let declared = package
             .get("programs")
             .and_then(Value::as_array)
-            .and_then(|all| all.iter().map(|program| words(program.get("command")?)).collect())
             .ok_or_else(|| wrong("a package's programs aren't a list of commands"))?;
-        packages.push(Package { path, programs });
+        let programs = declared
+            .iter()
+            .map(|program| words(program.get("command")?))
+            .collect::<Option<_>>()
+            .ok_or_else(|| wrong("a package's programs aren't a list of commands"))?;
+        let dataset = match package.get("dataset") {
+            None => None,
+            Some(Value::String(name))
+                if path.to_str() == Some(&format!("datasets/{name}"))
+                    && !name.is_empty()
+                    && !name.contains(['/', '\\'])
+                    && name != "." =>
+            {
+                Some(name.clone())
+            }
+            _ => return Err(wrong("dataset name and folder disagree").into()),
+        };
+        packages.push(Package {
+            path,
+            programs,
+            records_program: declared
+                .iter()
+                .any(|p| p.get("use").and_then(Value::as_str) == Some("records")),
+            dataset,
+        });
     }
     if packages.is_empty() {
         return Err(wrong("it names no package").into());
@@ -273,6 +309,9 @@ fn test(cores: &Path, only: Option<&Path>, report: &mut Diagnostics) -> Result<S
         let problem = match checked(&core, &root, package, &scratch.0.join(PACKAGE), report) {
             Ok(Ok(out)) => {
                 said += &package.says(&out);
+                if package.dataset.is_some() {
+                    report.packages.push(package.result(&package.path));
+                }
                 continue;
             }
             Ok(Err(refused)) => Ok(refused),
@@ -297,7 +336,7 @@ fn build(cores: &Path, only: Option<&Path>, base: &Path, report: &mut Diagnostic
     for package in &packages {
         let problem = match package_in(&core, &root, package, base, report) {
             Ok(Ok((out, path))) => {
-                report.built(&path);
+                report.built(package, &path);
                 said += &package.says(&out);
                 done.push(path);
                 continue;
@@ -306,6 +345,11 @@ fn build(cores: &Path, only: Option<&Path>, base: &Path, report: &mut Diagnostic
             Err(usage) => Err(usage),
         };
         // Half a Source must not pass for a whole one.
+        // Keep earlier findings, but retract the core's success lines and package pins.
+        said = said
+            .split_inclusive('\n')
+            .filter(|line| !line.starts_with("built ") && !line.starts_with("pin\t"))
+            .collect();
         for path in &done {
             let left = match empty(path) {
                 Ok(()) => " is empty again, because a later package stopped the build\n".into(),
@@ -572,10 +616,16 @@ fn checked(
 }
 
 fn ask(core: &Path, folder: &Path, arguments: &[&OsStr]) -> Result<Answer, Usage> {
-    invoke(core, folder, arguments, None)
+    invoke(core, folder, arguments, None, Stdio::null())
 }
 
-fn invoke(core: &Path, folder: &Path, arguments: &[&OsStr], channel: Option<&Path>) -> Result<Answer, Usage> {
+fn invoke(
+    core: &Path,
+    folder: &Path,
+    arguments: &[&OsStr],
+    channel: Option<&Path>,
+    input: Stdio,
+) -> Result<Answer, Usage> {
     let mut command = Command::new(core);
     command.env_remove("CHECKABLE_DIAGNOSTICS");
     if let Some(path) = channel {
@@ -584,7 +634,7 @@ fn invoke(core: &Path, folder: &Path, arguments: &[&OsStr], channel: Option<&Pat
     let output = command
         .args(arguments)
         .current_dir(folder)
-        .stdin(Stdio::null())
+        .stdin(input)
         .output()
         .map_err(|e| Usage(format!("{}: {e}", core.display())))?;
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();

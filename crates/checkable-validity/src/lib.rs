@@ -6,6 +6,31 @@ use checkable_vlrs::{Check, DRAFT, EMBEDDED_SCHEMAS, Publisher, Report, Schemas,
 use std::path::{Component, Path};
 
 mod bwb;
+pub use bwb::amsterdam_day;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum WindowWarning {
+    Matched,
+    NotRequired,
+    UnknownReadDay,
+    Missing,
+    WrongDay,
+    Duplicate,
+}
+
+/// VLRS §4.4. Supply a verified manifest read day and one entry per warning,
+/// including `None` for a warning without a usable date.
+pub fn check_windows(known: Option<&str>, read_on: Option<&str>, carried: &[Option<&str>]) -> WindowWarning {
+    use WindowWarning::*;
+    let Some(read) = read_on else { return UnknownReadDay };
+    match carried {
+        [] if known.is_some_and(|day| day < read) => Missing,
+        [] => NotRequired,
+        [Some(day)] if *day == read => Matched,
+        [_] => WrongDay,
+        _ => Duplicate,
+    }
+}
 
 #[derive(Debug)]
 pub struct Comparison {
@@ -88,7 +113,13 @@ fn finding(claim: &'static str, verdict: Verdict, reason: &'static str) -> Check
     }
 }
 
-fn dates(c: &Value, work: Option<&Value>, edition: Option<&Value>, missing: &'static str) -> [Check; 3] {
+fn dates(
+    c: &Value,
+    work: Option<&Value>,
+    edition: Option<&Value>,
+    missing: &'static str,
+    knowledge: Result<(), &'static str>,
+) -> [Check; 3] {
     let date = |claim, key, day: Option<&str>| {
         let Some(day) = day else {
             return finding(claim, Insufficient, "date_not_stated");
@@ -103,11 +134,9 @@ fn dates(c: &Value, work: Option<&Value>, edition: Option<&Value>, missing: &'st
             return finding(claim, Insufficient, "outside_coverage");
         }
         if key == "shown"
-            && text(w, &["publisher_manifest", "generated_at"])
-                .and_then(|s| s.get(..10))
-                .is_none_or(|made| day > made)
+            && let Err(reason) = knowledge
         {
-            return finding(claim, Insufficient, "outside_knowledge");
+            return finding(claim, Insufficient, reason);
         }
         match within(e, key, day) {
             None => finding(claim, Insufficient, "window_unknown"),
@@ -292,6 +321,43 @@ fn unit(c: &Value, index: &Value, bytes: &[u8], report: &mut Report) -> Result<O
     Ok((bwb && paragraph.is_none()).then(|| bytes[start..end].to_vec()))
 }
 
+fn retrieval_url(dir: &Path, manifest: &Value, path: &str, bytes: &[u8]) -> Result<Option<String>, String> {
+    let record = "inputs/retrieval.toml";
+    if !list(manifest, "files")
+        .iter()
+        .any(|f| text(f, &["path"]) == Some(record))
+    {
+        return Ok(None);
+    }
+    let raw = file(dir, manifest, record)?;
+    let Ok(data) = toml::from_slice::<toml::Table>(&raw) else {
+        return Ok(None);
+    };
+    let Some(rows) = data.get("files").and_then(toml::Value::as_array) else {
+        return Ok(None);
+    };
+    let mut matches = rows
+        .iter()
+        .filter(|row| row.get("path").and_then(toml::Value::as_str) == Some(path));
+    let Some(row) = matches.next().filter(|_| matches.next().is_none()) else {
+        return Ok(None);
+    };
+    let digest = list(manifest, "files")
+        .iter()
+        .find(|f| text(f, &["path"]) == Some(path))
+        .and_then(|f| text(f, &["sha256"]));
+    if row.get("bytes").and_then(toml::Value::as_integer) != i64::try_from(bytes.len()).ok()
+        || row.get("sha256").and_then(toml::Value::as_str) != digest
+    {
+        return Ok(None);
+    }
+    Ok(row
+        .get("url")
+        .and_then(toml::Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned))
+}
+
 struct Held(Vec<u8>);
 impl Publisher for Held {
     fn document(&mut self, _: &str, _: &str) -> Result<Vec<u8>, String> {
@@ -356,8 +422,43 @@ pub fn compare(dir: &Path, pin: Option<&str>, citation: &[u8]) -> Result<Compari
     } else {
         "edition_not_held"
     };
-    report.checks.extend(dates(&c, work, edition, missing));
+    let bwb_work = work.filter(|_| text(&m, &["register"]) == Some("BWB") && text(&m, &["jurisdiction"]) == Some("nl"));
+    let stamp = work.and_then(|w| text(w, &["publisher_manifest", "generated_at"]));
+    let local;
+    let made = if bwb_work.is_some() {
+        local = stamp.and_then(amsterdam_day);
+        local.as_deref()
+    } else {
+        stamp.and_then(|s| s.get(..10))
+    };
+    // A citation from a lookup without a requested day carries the generation
+    // day. Only a different day asks for the end of that day.
+    let knowledge = match (text(&c, &["as_known_on"]), made) {
+        (Some(k), Some(day)) if k == day => Ok(()),
+        (_, None) if bwb_work.is_some() => Err("manifest_calendar_day_unknown"),
+        (Some(k), _) if bwb_work.is_some() && k < "1996-01-01" => Err("as_known_on_out_of_range"),
+        (Some(k), Some(day)) if k < day => Ok(()),
+        _ => Err("outside_knowledge"),
+    };
+    let dates = dates(&c, work, edition, missing, knowledge);
+    let confirmed = dates[2].verdict == Confirmed;
+    report.checks.extend(dates);
+    if let Some(w) = bwb_work {
+        report.checks.push(bwb::windows(w, &c, confirmed, made));
+    } else {
+        report.note("windows_as_stated_now: not checked. Requires a matching Dutch BWB work.");
+    }
+    for field in ["publisher_hash", "publisher_url"] {
+        if !c.has(field) {
+            report.note(format!("{field}: not supplied in the citation"));
+        }
+    }
     let Some(e) = edition.filter(|e| e.get("held") == Some(&Value::Bool(true)) && !e.has("withdrawn")) else {
+        for field in ["publisher_hash", "publisher_url"] {
+            if c.has(field) {
+                report.checks.push(finding(field, Insufficient, missing));
+            }
+        }
         for claim in ["document", "passage"] {
             report.checks.push(Check {
                 group: "integrity",
@@ -377,11 +478,34 @@ pub fn compare(dir: &Path, pin: Option<&str>, citation: &[u8]) -> Result<Compari
         return Err("edition size differs".into());
     }
     let mut passage = None;
-    if let Some(w) = work
-        && text(&m, &["register"]) == Some("BWB")
-        && text(&m, &["jurisdiction"]) == Some("nl")
-    {
+    let stated =
+        text(e, &["file", "publisher_sha512"]).filter(|s| s.len() == 128 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+    if let Some(hash) = c.get("publisher_hash") {
+        let claim = "publisher_hash";
+        report.checks.push(match (text(hash, &["algorithm"]), stated) {
+            (Some("sha512"), Some(value)) if text(hash, &["value"]) == Some(value) => {
+                finding(claim, Confirmed, "matches_source_sha512")
+            }
+            (Some("sha512"), Some(_)) => finding(claim, Contradicted, "differs_from_source_sha512"),
+            (Some("sha512"), None) => finding(claim, Insufficient, "source_sha512_unavailable"),
+            _ => finding(claim, Insufficient, "hash_algorithm_not_checked"),
+        });
+    }
+    if let Some(w) = bwb_work {
         bwb::check(dir, &m, w, e, &c, &bytes, &mut report)?;
+    } else {
+        use sha2::{Digest, Sha512};
+        if stated.is_some_and(|s| format!("{:x}", Sha512::digest(&bytes)) != s) {
+            report.note("The Source's publisher SHA-512 differs from the document bytes (VLRS 5.4).");
+        }
+        if let Some(address) = text(&c, &["publisher_url"]) {
+            let claim = "publisher_url";
+            report.checks.push(match retrieval_url(dir, &m, path, &bytes)? {
+                Some(url) if url == address => finding(claim, Confirmed, "matches_recorded_retrieval_url"),
+                Some(_) => finding(claim, Insufficient, "differs_from_recorded_retrieval_url"),
+                None => finding(claim, Insufficient, "retrieval_url_unavailable"),
+            });
+        }
     }
     if Fingerprint::of(&bytes).to_string() != text(&c, &["fingerprint"]).unwrap_or_default() {
         let other = editions
@@ -430,6 +554,12 @@ pub fn compare(dir: &Path, pin: Option<&str>, citation: &[u8]) -> Result<Compari
             report.checks.push(finding(claim, Insufficient, "edition_not_indexed"));
         }
     }
-    Vectors::new(&schemas, DRAFT, &[]).check_citation("citation", &c, &mut Held(bytes), &mut report);
+    let mut checker = Vectors::new(&schemas, DRAFT, &[]);
+    if !c.has("publisher_url")
+        && let Some(fingerprint) = text(&c, &["fingerprint"])
+    {
+        checker.bind_document(fingerprint, path);
+    }
+    checker.check_citation("citation", &c, &mut Held(bytes), &mut report);
     Ok(Comparison { report, passage })
 }

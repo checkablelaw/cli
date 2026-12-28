@@ -2,6 +2,114 @@ use super::*;
 use roxmltree::{Document, Node};
 use sha2::{Digest, Sha512};
 
+/// Amsterdam calendar day for a BWB generation timestamp with an explicit numeric offset.
+/// Uses the lookup contract's EU rule, not historical civil time before 1996.
+/// Returns `None` for invalid input or a result outside four calendar digits.
+pub fn amsterdam_day(stamp: &str) -> Option<String> {
+    use jiff::{Timestamp, tz::TimeZoneDatabase};
+    if !(25..=35).contains(&stamp.len()) || !stamp.is_ascii() {
+        return None;
+    }
+    // Jiff also accepts reduced precision, leap seconds and optional annotations.
+    let (local, offset) = stamp.split_at(stamp.len() - 6);
+    let fraction = &local[19..];
+    if !local.as_bytes()[0].is_ascii_digit()
+        || &local[10..11] != "T"
+        || &local[13..14] != ":"
+        || &local[16..17] != ":"
+        || &local[17..19] >= "60"
+        || !(fraction.is_empty()
+            || fraction
+                .strip_prefix('.')
+                .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())))
+        || !offset.starts_with(['+', '-'])
+        || &offset[3..4] != ":"
+        || &offset[1..3] >= "24"
+    {
+        return None;
+    }
+    // Gregorian weekdays repeat every 400 years. For early stamps and Jiff's
+    // upper boundary, use an equivalent year under the recurring EU rule.
+    let year = stamp[..4].parse::<i16>().ok()?;
+    let shift = match year {
+        1996..=9998 => 0,
+        _ => 2400 + year % 400 - year,
+    };
+    let shifted;
+    let input = if shift == 0 {
+        stamp
+    } else {
+        shifted = format!("{}{}", year + shift, &stamp[4..]);
+        &shifted
+    };
+    let instant = input.parse::<Timestamp>().ok()?;
+    let zone = TimeZoneDatabase::bundled().get("Europe/Amsterdam").ok()?;
+    let day = instant.to_zoned_datetime(zone).date();
+    let original = day.year() - shift;
+    (0..=9999)
+        .contains(&original)
+        .then(|| format!("{original:04}-{:02}-{:02}", day.month(), day.day()))
+}
+
+#[test]
+fn amsterdam_midnight_depends_on_the_season_and_the_instant() {
+    for (stamp, expected) in [
+        ("0000-02-29T12:00:00+00:00", "0000-02-29"),
+        ("0000-12-31T23:59:59+00:00", "0001-01-01"),
+        ("0001-01-01T00:00:00+12:00", "0000-12-31"),
+        ("1900-01-01T23:50:00+00:00", "1900-01-02"),
+        ("1930-07-01T22:50:00+00:00", "1930-07-02"),
+        ("1995-09-25T22:30:00+00:00", "1995-09-26"),
+        ("9999-12-31T12:00:00+01:00", "9999-12-31"),
+        ("2026-12-25T22:59:59.999999999+00:00", "2026-12-25"),
+        ("2026-12-25T23:00:00+00:00", "2026-12-26"),
+        ("2026-12-26T00:00:00+01:00", "2026-12-26"),
+        ("2026-07-25T21:59:59+00:00", "2026-07-25"),
+        ("2026-07-25T22:00:00.1+00:00", "2026-07-26"),
+        ("2026-07-25T18:00:00.1-04:00", "2026-07-26"),
+        ("2026-07-26T00:30:00+03:00", "2026-07-25"),
+    ] {
+        assert_eq!(amsterdam_day(stamp).as_deref(), Some(expected), "{stamp}");
+    }
+    for stamp in [
+        "0000-01-01T00:00:00+12:00",
+        "9999-12-31T23:59:59+00:00",
+        "2026-02-29T12:00:00+01:00",
+        "2026-12-25T23:59:60+00:00",
+        "2026-12-25T23:59:59.1234567890+00:00",
+        "2026-12-25T23:59:59Z",
+        "2026-12-25T23:59:59+24:00",
+    ] {
+        assert_eq!(amsterdam_day(stamp), None, "{stamp}");
+    }
+}
+
+pub(super) fn windows(work: &Value, citation: &Value, edition_confirmed: bool, made: Option<&str>) -> Check {
+    use WindowWarning::*;
+    let claim = "windows_as_stated_now";
+    if !edition_confirmed {
+        return finding(claim, Insufficient, "edition_not_confirmed");
+    }
+    let read = text(work, &["publisher_manifest", "retrieved"]).filter(|day| {
+        made.is_some_and(|date| date <= *day)
+            && day.len() == 10
+            && day.parse::<jiff::civil::Date>().is_ok_and(|d| d.to_string() == *day)
+    });
+    let carried: Vec<_> = list(citation, "caveats")
+        .iter()
+        .filter(|v| text(v, &["kind"]) == Some(claim))
+        .map(|v| text(v, &["manifest_read_on"]))
+        .collect();
+    match check_windows(text(citation, &["as_known_on"]), read, &carried) {
+        Matched => finding(claim, Confirmed, "manifest_read_day_matches"),
+        NotRequired => finding(claim, Confirmed, "warning_not_required"),
+        UnknownReadDay => finding(claim, Insufficient, "manifest_read_day_unknown"),
+        Missing => finding(claim, Contradicted, "warning_missing"),
+        WrongDay => finding(claim, Contradicted, "manifest_read_day_differs"),
+        Duplicate => finding(claim, Contradicted, "duplicate_warning"),
+    }
+}
+
 fn child<'a>(node: Node<'a, '_>, tag: &str) -> Option<Node<'a, 'a>> {
     let mut nodes = node.children().filter(|n| n.has_tag_name(tag));
     nodes.next().filter(|_| nodes.next().is_none())
@@ -94,18 +202,12 @@ pub(super) fn check(
     if stated.is_some_and(|hash| format!("{:x}", Sha512::digest(bytes)) != hash) {
         return Err("BWB file differs from its SHA-512".into());
     }
-    if c.has("publisher_hash")
-        && (text(c, &["publisher_hash", "algorithm"]) != Some("sha512")
-            || text(c, &["publisher_hash", "value"]) != stated)
-    {
-        report
-            .checks
-            .push(finding("publisher_hash", Contradicted, "publisher_hash_differs"));
-    }
-    if text(c, &["publisher_url"]) != Some(&url) {
-        report
-            .checks
-            .push(finding("publisher_url", Contradicted, "not_the_edition_url"));
+    if let Some(address) = text(c, &["publisher_url"]) {
+        report.checks.push(if address == url {
+            finding("publisher_url", Confirmed, "matches_bwb_edition_address")
+        } else {
+            finding("publisher_url", Contradicted, "not_the_edition_url")
+        });
     }
     for (kind, expected) in [
         (

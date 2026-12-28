@@ -1,10 +1,12 @@
-//! `check finding` and `check mcp` against `intake/server.py`, a stand-in for the private intake.
+//! `check finding` and `check mcp` against a loopback stand-in for the private intake.
 #![cfg(feature = "fetch")]
 
 use checkable_seal::{Value, parse, write};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Command, Output, Stdio};
+use std::sync::Arc;
+mod intake;
 
 const EXAMPLE: &str = include_str!("intake/finding-submission.example.json");
 const PRINT: &str = "sha256:161bd162c6c80f6438e3b6ef0cfb27493c6fe734e05dfe1738f106587479ffd6";
@@ -12,25 +14,22 @@ const ID: &str = "7b0c1c52-6a0e-4d53-9f0e-2f6f4a1f9c11";
 const OTHER_ID: &str = "11111111-2222-4333-8444-555555555555";
 
 struct Intake {
-    process: Child,
+    server: Arc<tiny_http::Server>,
+    worker: Option<std::thread::JoinHandle<()>>,
     url: String,
 }
 
 impl Intake {
     fn start(args: &[&str]) -> Self {
-        let mut process = Command::new("python3")
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/intake/server.py"))
-            .args(args)
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("python3 runs");
-        let mut url = String::new();
-        BufReader::new(process.stdout.take().unwrap())
-            .read_line(&mut url)
-            .unwrap();
+        let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
+        let url = format!("http://{}", server.server_addr());
+        let listener = Arc::clone(&server);
+        let closed = args.contains(&"--closed");
+        let worker = std::thread::spawn(move || intake::serve(&listener, closed));
         Intake {
-            process,
-            url: url.trim().to_string(),
+            server,
+            worker: Some(worker),
+            url,
         }
     }
 
@@ -76,8 +75,8 @@ impl Intake {
 
 impl Drop for Intake {
     fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        self.server.unblock();
+        self.worker.take().unwrap().join().unwrap();
     }
 }
 

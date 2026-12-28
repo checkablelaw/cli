@@ -114,18 +114,29 @@ A Source that needs its own reader keeps it as a Cargo project in `reader/`, wit
 
 A Source whose `Source.toml` names no such program needs no Rust. `check` builds nothing for a program in another language, such as `python3 parts.py`: whoever runs the Source needs that language installed.
 
-## More than one package
+## Start a Source with one dataset
 
-A Source can hold several packages. The `Source.toml` in the root then lists them, and each package has its own folder with its own `Source.toml`. They share the one `Source.lock` in the root. `test` and `build` take every package and stop at the first that fails. They then also show what source-core said of the packages before it, and nothing of those after it. This example assumes one package is in `packages/nl` and the output directory is empty:
+In an empty folder, with a trusted core that supports datasets unpacked in `../release`, run:
 
 ```sh
-check source test
-check source build
-check source test --package packages/nl
+check source init examplia --from ../release &&
+check source manifest &&
+check source build --json
 ```
 
-`build` puts each package in a folder with its path, such as `package/packages/nl`. When one package fails, it leaves none. `--package` takes one package, by its path from the root.
+`init` tests the invented example before reporting success. It writes `Source.toml` and `Source.lock` once at the root. Look in `datasets/examplia/` for `Dataset.toml`, `retrieval.toml`, `PROVENANCE.md` and `tests/cases.toml`. Git ignores `originals/` and the default `package/` output. Keep downloads out of Git. The built package at `package/datasets/examplia/` still uses `inputs/` internally.
 
-Paths of programs start at the package's folder. Packages in `packages/` that share a reader in the root name it as `../../reader/target/release/reader`, and `check` builds it once. A reader outside the Source is refused.
+## Add or select a dataset
 
-`check source manifest` prints as JSON how the installed core reads `Source.toml`, with the path and the programs of each package.
+To add `lantern`, put its files in `datasets/lantern/` with `name = "lantern"` and its own version under `[package]` in `Dataset.toml`. Change the first line of the root `Source.toml` to `datasets = ["examplia", "lantern"]`. Leave `datasets/examplia/` and `Source.lock` alone. Define shared properties only at the root. Run `check source test` to check both datasets.
+
+`check source manifest` lists the paths resolved by the pinned core. Use one of those paths with `--package` for `restore`, `test`, `reader` or `build`. For example, to restore missing originals from a trusted local package and check just that dataset:
+
+```sh
+check source restore --package datasets/examplia --from-package package/datasets/examplia &&
+check source test --package datasets/examplia --json
+```
+
+`warnings[].dataset` identifies the dataset even when no file is involved. Restore entries use `id` for the package file and `path` for its destination in the Source. If a later dataset fails, the build rolls back earlier outputs and reports no package pins.
+
+Older Sources keep the layout their lock supports, including a single package at `.` or workspace members with their own `Source.toml`. Program paths start at the member folder. Datasets that share a reader in the root name it as `../../reader/target/release/reader`, and `check` builds it once.
