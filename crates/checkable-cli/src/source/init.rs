@@ -101,11 +101,12 @@ pub(super) fn run(
         }
         reads_datasets(&bytes)?;
         // Only after this does the release hold the lock of this Source.
-        install(cores, from)?;
+        of_release(&pinned, from)?;
         let named = workflow::named(from, &bytes)?;
         if named.is_some() {
             clear(&root, [WORKFLOW].into_iter())?;
         }
+        install(cores, from)?;
         named
     };
     if let Some(commit) = &named {

@@ -292,19 +292,23 @@ pub fn run(words: &[&str], args: &Args) -> Result<Outcome, Usage> {
     Ok(report.finish(words[0], done, args))
 }
 
+/// Stops when the release in the folder after `--from` has another lock than this Source.
+fn of_release(lock: &Lock, from: Option<&Path>) -> Result<(), Stop> {
+    match from {
+        Some(release) if Lock::read(&release.join(LOCK))? != *lock => Err(Stop::Failed(format!(
+            "{LOCK} isn't the one of the release in {}. Nothing was installed\n",
+            release.display()
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// Installs the core that `Source.lock` pins: from the folder after `--from`, or by download when the lock is one of
 /// [`TRUSTED`]. The lock decides, so a clone of a Source gets the core its maker pinned.
 fn install(cores: &Path, from: Option<&Path>) -> Result<String, Stop> {
     let bytes = read_lock(Path::new(LOCK))?;
     let lock = Lock::parse(&bytes, Path::new(LOCK))?;
-    if let Some(release) = from
-        && Lock::read(&release.join(LOCK))? != lock
-    {
-        return Err(Stop::Failed(format!(
-            "{LOCK} isn't the one of the release in {}. Nothing was installed\n",
-            release.display()
-        )));
-    }
+    of_release(&lock, from)?;
     let path = lock.path(cores)?;
     if lock.verified(&path)? {
         return Ok(format!("{} is already installed\n", lock.name()));

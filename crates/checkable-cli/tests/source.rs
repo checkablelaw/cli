@@ -1229,6 +1229,55 @@ fn a_release_whose_named_workflow_cannot_be_trusted_changes_nothing() {
     assert_eq!(tree(&desk.source), source);
 }
 
+/// With a Source.lock already in the folder, init knows the core from the start. It still installs none before it has
+/// read what the release names and looked for a workflow in the way.
+#[test]
+fn init_beside_a_lock_installs_no_core_before_it_can_go_on() {
+    let named = "c2".repeat(20);
+    let init = ["init", "tea", "--from", "../source-core-1.0.0"];
+    let beside_a_lock = |label: &str| {
+        let desk = fresh(label, Some(&named));
+        let release = desk.root.join("source-core-1.0.0");
+        fs::copy(release.join("Source.lock"), desk.source.join("Source.lock")).unwrap();
+        (desk, release)
+    };
+
+    let (desk, release) = beside_a_lock("init-lock-spoiled");
+    let text = fs::read_to_string(release.join("source-check.toml")).unwrap();
+    fs::write(release.join("source-check.toml"), "# trusted\n".to_owned() + &text).unwrap();
+    let before = tree(&desk.source);
+    let said = desk.stops(2, &init);
+    assert!(
+        said.contains("source-check.toml") && said.contains("one spelling"),
+        "{said}"
+    );
+    assert_eq!(tree(&desk.source), before);
+    assert!(desk.cores().is_empty());
+
+    let (desk, _) = beside_a_lock("init-lock-workflow");
+    let workflow = desk.source.join(WORKFLOW);
+    fs::create_dir_all(workflow.parent().unwrap()).unwrap();
+    fs::write(&workflow, "mine").unwrap();
+    let before = tree(&desk.source);
+    let said = desk.stops(1, &init);
+    assert!(said.contains("already here") && said.contains(WORKFLOW), "{said}");
+    assert_eq!(tree(&desk.source), before);
+    assert!(desk.cores().is_empty());
+
+    // Another release than the one this lock is of is still told apart by its lock, not by what it names.
+    let (desk, _) = beside_a_lock("init-lock-other");
+    let other = desk.release("1.1.0", TEA);
+    name_workflow(&other, &named);
+    let said = desk.stops(1, &["init", "tea", "--from", other.to_str().unwrap()]);
+    assert!(said.contains("isn't the one of the release"), "{said}");
+    assert!(desk.cores().is_empty());
+
+    let (desk, _) = beside_a_lock("init-lock-whole");
+    desk.passes(&init);
+    assert_eq!(desk.cores().len(), 1);
+    assert_eq!(fs::read_to_string(desk.source.join(WORKFLOW)).unwrap(), caller(&named));
+}
+
 /// The three releases from before a release named its workflow keep the one they were published with.
 #[test]
 fn a_release_cannot_name_another_workflow_for_a_core_that_has_one() {
