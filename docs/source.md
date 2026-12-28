@@ -98,7 +98,7 @@ A release names the Source check workflow for its core in `source-check.toml`, b
 |---|---|
 | The official caller at another commit | Writes the named commit, together with `Source.lock`. |
 | The official caller, and the lock already pins this release | Writes the named commit alone. |
-| A workflow you changed, or a link | Leaves it, and names the commit in one line. |
+| A workflow you changed, a link, or a workflow in a `.github` or `.github/workflows` that is a link | Leaves it, and names the commit in one line. |
 | No workflow | Adds none. A Source works without GitHub. |
 | The official caller, and the release names no workflow | Leaves it, and says which commit it still calls. |
 

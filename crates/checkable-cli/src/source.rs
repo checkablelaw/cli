@@ -585,7 +585,7 @@ fn update(cores: &Path, origin: &Origin, cache: Option<&Path>) -> Result<String,
 
     let stays = |file: &str, e: std::io::Error| Usage(format!("{file}: {e}; {LOCK} still pins {}", old.name()));
     if let Some((_, to)) = &moved {
-        fs::write(workflow_part, workflow::caller(to)).map_err(|e| {
+        write_part(workflow_part, workflow::caller(to).as_bytes()).map_err(|e| {
             let _ = fs::remove_file(workflow_part);
             stays(WORKFLOW, e)
         })?;
@@ -635,11 +635,21 @@ fn update(cores: &Path, origin: &Origin, cache: Option<&Path>) -> Result<String,
 
 /// Gives `to` all of `bytes` or leaves it as it was, by way of `part` on the same filesystem.
 fn replace(part: &Path, to: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    fs::write(part, bytes)
+    write_part(part, bytes)
         .and_then(|()| fs::rename(part, to))
         .inspect_err(|_| {
             let _ = fs::remove_file(part);
         })
+}
+
+/// Writes `bytes` to a new file at `part`. Whatever had that name goes first and a link is never opened, because
+/// writing through one can end up outside the Source.
+fn write_part(part: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    match fs::remove_file(part) {
+        Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    fs::File::create_new(part)?.write_all(bytes)
 }
 
 fn compared(

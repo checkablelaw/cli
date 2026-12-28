@@ -1085,6 +1085,53 @@ fn an_update_that_cannot_write_the_workflow_keeps_the_lock() {
     assert!(desk.passes(&["test"]).contains("source-core 1.0.0"));
 }
 
+/// A link on the way to the workflow, or under the name that update writes a new file by, can lead out of the
+/// Source, and update writes through neither.
+#[test]
+fn an_update_writes_through_no_link_out_of_the_source() {
+    use std::os::unix::fs::symlink;
+    let (old, new) = ("b1".repeat(20), "c2".repeat(20));
+    for linked in [".github", ".github/workflows"] {
+        let desk = with_workflow(&format!("update-link-{}", linked.len()), Some(&caller(&old)));
+        let outside = desk.root.join("outside");
+        fs::rename(desk.source.join(linked), &outside).unwrap();
+        symlink(&outside, desk.source.join(linked)).unwrap();
+        let next = desk.release("1.1.0", &CORE.replace("LINE", "two"));
+        name_workflow(&next, &new);
+        let before = tree(&outside);
+        let said = desk.passes(&["update", "--from", next.to_str().unwrap()]);
+        assert!(
+            said.contains("isn't the official caller") && said.contains(&new),
+            "{linked}: {said}"
+        );
+        assert_eq!(tree(&outside), before, "{linked}");
+        assert_eq!(
+            fs::read(desk.source.join("Source.lock")).unwrap(),
+            fs::read(next.join("Source.lock")).unwrap(),
+            "{linked}"
+        );
+    }
+    for part in [".Source.lock.part", ".source-check.yml.part"] {
+        let desk = with_workflow(&format!("update-part-{}", part.len()), Some(&caller(&old)));
+        let target = desk.root.join("target");
+        fs::write(&target, "mine").unwrap();
+        symlink(&target, desk.source.join(part)).unwrap();
+        let next = desk.release("1.1.0", &CORE.replace("LINE", "two"));
+        name_workflow(&next, &new);
+        desk.passes(&["update", "--from", next.to_str().unwrap()]);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "mine", "{part}");
+        for (file, bytes) in [
+            ("Source.lock", fs::read(next.join("Source.lock")).unwrap()),
+            (WORKFLOW, caller(&new).into_bytes()),
+        ] {
+            let path = desk.source.join(file);
+            assert!(fs::symlink_metadata(&path).unwrap().is_file(), "{part}: {file}");
+            assert_eq!(fs::read(&path).unwrap(), bytes, "{part}: {file}");
+        }
+        assert!(fs::symlink_metadata(desk.source.join(part)).is_err(), "{part}");
+    }
+}
+
 #[test]
 fn a_release_whose_named_workflow_cannot_be_trusted_changes_nothing() {
     let (old, new) = ("b1".repeat(20), "c2".repeat(20));

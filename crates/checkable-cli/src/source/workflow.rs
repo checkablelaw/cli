@@ -116,9 +116,20 @@ pub(super) fn caller(commit: &str) -> String {
 }
 
 /// What the Source in this folder holds as its Source check workflow. A link is the maker's own, because writing
-/// through it can end up outside the Source.
+/// through it can end up outside the Source, and so is a workflow in a folder that is a link.
 pub(super) fn held() -> Result<Held, Usage> {
     let path = Path::new(WORKFLOW);
+    for folder in [".github", ".github/workflows"] {
+        match fs::symlink_metadata(folder) {
+            Ok(found) if found.is_symlink() => {
+                return Ok(if path.exists() { Held::Own } else { Held::Missing });
+            }
+            Ok(found) if !found.is_dir() => return Ok(Held::Missing),
+            Ok(_) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Held::Missing),
+            Err(e) => return Err(Usage(format!("{folder}: {e}"))),
+        }
+    }
     match fs::symlink_metadata(path) {
         Ok(found) if !found.is_file() => Ok(Held::Own),
         Ok(_) => {
