@@ -388,9 +388,22 @@ fn the_list_before_keeps_each_published_revision_and_lets_new_ones_in() {
         let (exit, text) = against(&root, &list, &before);
         assert_eq!(exit, Some(1), "{name}: {text}");
         assert!(text.contains(&wanted), "{name}: {text}");
+        assert!(!text.contains("new since the list before"), "{name}: {text}");
     }
 
+    let two = |last: &String| format!(r#"{{"aa": ["{old}"], "xx": ["{old}", "{last}"]}}"#);
+    std::fs::write(&before, two(&new)).unwrap();
+    std::fs::write(&list, two(&newer)).unwrap();
+    let (exit, text) = against(&root, &list, &before);
+    assert_eq!(exit, Some(1), "the second of two runs: {text}");
+    let wanted = format!("revision 2 of xx was sha256:{new} and is now sha256:{newer}");
+    assert!(text.contains(&wanted), "{text}");
+    assert!(!text.contains("of aa was"), "{text}");
+
     std::fs::write(&list, listed("xx", &[&old, &new, &newer])).unwrap();
+    std::fs::write(&before, format!(r#"{{"xx": ["{old}", "{new}"], "zz": []}}"#)).unwrap();
+    let (exit, text) = against(&root, &list, &before);
+    assert_eq!(exit, Some(0), "a code that listed nothing may go: {text}");
     let prefixed = format!("sha256:{old}");
     std::fs::write(&before, listed("xx", &[&prefixed, &new])).unwrap();
     let (exit, text) = against(&root, &list, &before);

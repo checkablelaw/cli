@@ -110,7 +110,9 @@ fn kept(before: &Published, now: &Published, report: &mut Report) {
     let mut problems = Vec::new();
     for (code, was) in before {
         let Some(is) = now.get(code) else {
-            problems.push(format!("{code} is no longer listed"));
+            if !was.is_empty() {
+                problems.push(format!("{code} is no longer listed"));
+            }
             continue;
         };
         for (at, old) in was.iter().enumerate() {
@@ -127,6 +129,7 @@ fn kept(before: &Published, now: &Published, report: &mut Report) {
             }
         }
     }
+    let changed = !problems.is_empty();
     report.report(
         format!(
             "the list of published revisions keeps the {} revision(s) of {} run(s) listed before",
@@ -135,6 +138,9 @@ fn kept(before: &Published, now: &Published, report: &mut Report) {
         ),
         problems,
     );
+    if changed {
+        return;
+    }
     let new: Vec<String> = now
         .iter()
         .flat_map(|(code, is)| {
