@@ -28,7 +28,7 @@ The `check finding` commands, `check source` and `check mcp` are new in 0.2.0. T
 
 ## What a pass leaves open
 
-For a single citation, **integrity** checks document and passage bytes separately. A VLRS pass alone can leave the passage unconfirmed. With a local Source, **validity** checks labels, edition and dates. For supported BWB articles, **fidelity** compares the text you show with the XML. See [Checking a citation](https://checkablelaw.org/docs/checking-a-citation) and [Output and exit codes](https://checkablelaw.org/docs/output).
+For a single citation, **integrity** checks document and passage bytes separately. A pass against VLRS, the Verified Legal Reference Standard, can still leave the passage unconfirmed. With a local Source, **validity** checks labels, edition and dates. For supported BWB articles, **fidelity** compares the text you show with the XML. See [Checking a citation](https://checkablelaw.org/docs/checking-a-citation) and [Output and exit codes](https://checkablelaw.org/docs/output).
 
 For a run's folder, `check law` checks the format of the rows, not the bytes behind them. No pass authenticates a publisher or says what the law means or whether it applies to your case.
 
@@ -38,9 +38,9 @@ For a run's folder, `check law` checks the format of the rows, not the bytes beh
 
 | Standard | Version 0.4.0 checks against |
 |---|---|
-| SEAL | 1.0 |
-| VLRS | 0.1.0-beta.1, and 0.1.0-beta.2, a draft that is not released |
-| VCRS | 0.2.0-beta.2, a draft that is not released |
+| SEAL, Standard for Evidence Anchoring and Linking | 1.0 |
+| VLRS, Verified Legal Reference Standard | 0.1.0-beta.1, and 0.1.0-beta.2, a draft that is not released |
+| VCRS, Verified Claimant Register Standard | 0.2.0-beta.2, a draft that is not released |
 
 Release 0.1.0 fails a file that names the VLRS 0.1.0-beta.2 draft. `check --supports` prints what your copy checks against, and [the changelog](CHANGELOG.md) lists what changed.
 
