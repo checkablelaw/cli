@@ -34,7 +34,7 @@ fn tree() -> Command {
         .subcommand(Command::new("restore").about("List missing originals offline. Verify all before restoring any.").arg(package.clone()).arg(cache.clone()).arg(flag("fetch", "Download missing XML from supported publishers")).arg(option("from-package", "DIR", "Restore one dataset from a built package containing source.json and inputs/").conflicts_with("fetch")))
         .subcommand(Command::new("reader").about("Build only the Source's Rust reader offline").arg(package).arg(cache.clone()))
         .subcommand(Command::new("manifest").about("Inspect Source.toml through the installed core as JSON").arg(cache.clone()))
-        .subcommand(Command::new("update").about("Compare cores and change the lock. Not a repair command.").arg(release.required(true)).arg(cache.clone()));
+        .subcommand(Command::new("update").about("Compare cores, then change the lock and the official workflow. Not a repair command.").arg(release.required(true)).arg(cache.clone()));
     let law = Command::new("law").about("Check a VLRS file, run or standard; compare one citation with a local Source")
         .arg(Arg::new("PATH").required(true)).arg(cache).arg(raw.clone())
         .arg(option("source","DIR","Compare article, paragraph, edition, dates and status without fetching").conflicts_with_all(["cache","fetch","standard"]))

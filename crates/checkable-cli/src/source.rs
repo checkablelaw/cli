@@ -12,8 +12,10 @@ use std::process::{Command, Stdio};
 mod diagnostics;
 mod init;
 mod restore;
+mod workflow;
 use diagnostics::Diagnostics;
 pub(crate) use diagnostics::Issue;
+use workflow::{Held, WORKFLOW};
 
 const LOCK: &str = "Source.lock";
 const LOCK_BYTES: usize = 64 * 1024;
@@ -378,15 +380,49 @@ fn package_in(
     Ok(answer.map(|out| (out, path)))
 }
 
-/// Changes `Source.lock` only as its last step, so that whatever goes wrong before it leaves the Source on the core
-/// it had.
+/// Changes the Source only as its last step, so that whatever goes wrong before it leaves the Source on the core it
+/// had. That step is `Source.lock` and, with it, a workflow that is the official caller at another commit than the
+/// release names: both or neither. A workflow of the maker's own stays, and a missing one stays missing.
 fn update(cores: &Path, release: &Path, cache: Option<&Path>) -> Result<String, Stop> {
-    let old = Lock::read(Path::new(LOCK))?;
+    let was = read_lock(Path::new(LOCK))?;
+    let old = Lock::parse(&was, Path::new(LOCK))?;
     let path = release.join(LOCK);
     let bytes = read_lock(&path)?;
     let new = Lock::parse(&bytes, &path)?;
+    let (moved, note) = match (workflow::held()?, workflow::named(Some(release), &bytes)?) {
+        (Held::Official(at), Some(to)) if at != to => (Some((at, to)), String::new()),
+        (Held::Official(at), None) => (
+            None,
+            format!(
+                "this release names no Source check workflow, so {WORKFLOW} still calls checkablelaw/actions at {at}, \
+                 and check cannot tell whether that commit goes with this core\n"
+            ),
+        ),
+        (Held::Own, Some(to)) => (
+            None,
+            format!(
+                "{WORKFLOW} isn't the official caller, so it stays as it is. This release names commit {to} of \
+                 checkablelaw/actions for its Source check\n"
+            ),
+        ),
+        _ => (None, String::new()),
+    };
+    let lock_part = PathBuf::from(format!(".{LOCK}.part"));
+    let workflow_part = Path::new(".source-check.yml.part");
     if new == old {
-        return Ok(format!("{LOCK} already pins {}, and nothing changed\n", old.name()));
+        let Some((at, to)) = moved else {
+            return Ok(format!(
+                "{LOCK} already pins {}, and nothing changed\n{note}",
+                old.name()
+            ));
+        };
+        replace(workflow_part, WORKFLOW.as_ref(), workflow::caller(&to).as_bytes())
+            .map_err(|e| Usage(format!("{WORKFLOW}: {e}; it still calls checkablelaw/actions at {at}")))?;
+        return Ok(format!(
+            "{LOCK} already pins {}\n{WORKFLOW}: checkablelaw/actions {at} is now {to}\n\
+             This update changed only {WORKFLOW}, to the commit that this release names for its Source check\n",
+            old.name()
+        ));
     }
     let before = old.installed(cores)?;
     let after = new.path(cores)?;
@@ -415,26 +451,63 @@ fn update(cores: &Path, release: &Path, cache: Option<&Path>) -> Result<String, 
             .into()
     };
 
-    let part = PathBuf::from(format!(".{LOCK}.part"));
-    fs::write(&part, &bytes)
-        .and_then(|()| fs::rename(&part, LOCK))
-        .map_err(|e| {
-            let _ = fs::remove_file(&part);
-            Usage(format!("{LOCK}: {e}; it still pins {}", old.name()))
+    let stays = |file: &str, e: std::io::Error| Usage(format!("{file}: {e}; {LOCK} still pins {}", old.name()));
+    if let Some((_, to)) = &moved {
+        fs::write(workflow_part, workflow::caller(to)).map_err(|e| {
+            let _ = fs::remove_file(workflow_part);
+            stays(WORKFLOW, e)
         })?;
+    }
+    replace(&lock_part, LOCK.as_ref(), &bytes).map_err(|e| {
+        let _ = fs::remove_file(workflow_part);
+        stays(LOCK, e)
+    })?;
+    if let Some((at, _)) = &moved
+        && let Err(e) = fs::rename(workflow_part, WORKFLOW)
+    {
+        let _ = fs::remove_file(workflow_part);
+        return Err(match replace(&lock_part, LOCK.as_ref(), &was) {
+            Ok(()) => stays(WORKFLOW, e),
+            Err(back) => Usage(format!(
+                "{WORKFLOW}: {e}, and {LOCK}: {back}. {LOCK} now pins {}, and {WORKFLOW} still calls \
+                 checkablelaw/actions at {at}: put {LOCK} back before you go on",
+                new.name()
+            )),
+        }
+        .into());
+    }
     let retry = cache_flag(cache).map_or_else(
         || "Reuse your cache for install and test.".into(),
         |flag| format!("check source install{flag}, then check source test{flag}"),
     );
+    let (line, changed, them) = match &moved {
+        Some((at, to)) => (
+            format!("{WORKFLOW}: checkablelaw/actions {at} is now {to}\n"),
+            vec![LOCK, WORKFLOW],
+            "them",
+        ),
+        None => (String::new(), vec![LOCK], "it"),
+    };
     Ok(format!(
-        "{LOCK}: {} is now {}\n{difference}\
-         This update changed only {LOCK}. Commit it together with every file you change for the new core: one git \
+        "{LOCK}: {} is now {}\n{line}{difference}{note}\
+         This update changed only {}. Commit {them} together with every file you change for the new core: one git \
          revert then takes all of it back\n\
-         To go back before you commit: git stash push -u {LOCK} <those files>, which keeps your changes in the stash\n\
+         To go back before you commit: git stash push -u {} <those files>, which keeps your changes in the stash\n\
          After either: {retry}\n",
         old.name(),
-        new.name()
+        new.name(),
+        changed.join(" and "),
+        changed.join(" ")
     ))
+}
+
+/// Gives `to` all of `bytes` or leaves it as it was, by way of `part` on the same filesystem.
+fn replace(part: &Path, to: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    fs::write(part, bytes)
+        .and_then(|()| fs::rename(part, to))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(part);
+        })
 }
 
 fn compared(
@@ -661,12 +734,7 @@ impl Lock {
             return Err(wrong("a lock is at most 64 KiB"));
         }
         let text = std::str::from_utf8(bytes).map_err(|_| wrong("a lock is UTF-8"))?;
-        let file: LockFile = toml::from_str(text).map_err(|e| {
-            let line = 1 + text[..e.span().map_or(0, |span| span.start)].matches('\n').count();
-            // The message quotes a lock that may come from anyone, so none of it may start a line of its own.
-            let message = e.message().replace(char::is_control, " ");
-            wrong(&format!("line {line}: {message}"))
-        })?;
+        let file: LockFile = toml::from_str(text).map_err(|e| wrong(&refusal(text, &e)))?;
         if file.format != 1 {
             return Err(wrong("this check reads format 1 only"));
         }
@@ -832,6 +900,14 @@ impl Lock {
             Err(e) => Err(Usage(format!("{}: {e}", path.display())).into()),
         }
     }
+}
+
+/// Why `text` isn't the TOML that check reads, with the line it stops at.
+fn refusal(text: &str, e: &toml::de::Error) -> String {
+    let line = 1 + text[..e.span().map_or(0, |span| span.start)].matches('\n').count();
+    // The message quotes a file that may come from anyone, so none of it may start a line of its own.
+    let message = e.message().replace(char::is_control, " ");
+    format!("line {line}: {message}")
 }
 
 /// Removes what a killed install left. A younger one may be another install that still runs.

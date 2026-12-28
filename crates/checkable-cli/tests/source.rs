@@ -809,6 +809,64 @@ esac
     assert_eq!(tree(&desk.source), made);
 }
 
+const WORKFLOW: &str = ".github/workflows/source-check.yml";
+/// The official caller, up to the commit of checkablelaw/actions that it names.
+const CALLER: &str = "name: Source check\non:\n  push:\n  pull_request:\n  workflow_dispatch:\npermissions:\n  \
+                      contents: read\njobs:\n  checkable-law:\n    uses: \
+                      checkablelaw/actions/.github/workflows/source-check.yml@";
+/// A core that takes the one dataset `tea`.
+const TEA: &str = r#"#!/bin/sh
+case "$1" in
+  manifest) echo '{"format":1,"workspace":true,"packages":[{"dataset":"tea","path":"datasets/tea","programs":[]}]}' ;;
+  check-inputs) ;;
+  build-package) mkdir -p "$2" && echo one > "$2/source.json" ;;
+  *) exit 2 ;;
+esac
+"#;
+
+/// The official caller at `commit` of checkablelaw/actions.
+fn caller(commit: &str) -> String {
+    format!("{CALLER}{commit}\n")
+}
+
+/// What a release holds to name `commit` of checkablelaw/actions for the core that `lock` pins.
+fn source_check(commit: &str, lock: &[u8]) -> String {
+    format!(
+        "format = 1\n\n[source-check]\ncommit = \"{commit}\"\nlock_sha256 = \"{}\"\n",
+        Fingerprint::of(lock).hex()
+    )
+}
+
+/// Makes `release` name `commit` of checkablelaw/actions for its Source check.
+fn name_workflow(release: &Path, commit: &str) {
+    let lock = fs::read(release.join("Source.lock")).unwrap();
+    fs::write(release.join("source-check.toml"), source_check(commit, &lock)).unwrap();
+}
+
+/// An empty folder beside release 1.0.0 of the `tea` core, which names `commit` for its Source check, or none.
+fn fresh(label: &str, commit: Option<&str>) -> Desk {
+    let desk = Desk::new(label);
+    fs::remove_dir_all(&desk.source).unwrap();
+    fs::create_dir(&desk.source).unwrap();
+    let release = desk.release("1.0.0", TEA);
+    if let Some(commit) = commit {
+        name_workflow(&release, commit);
+    }
+    desk
+}
+
+/// A Source on core 1.0.0 that holds `workflow`, or none.
+fn with_workflow(label: &str, workflow: Option<&str>) -> Desk {
+    let desk = Desk::new(label);
+    desk.install();
+    if let Some(text) = workflow {
+        let path = desk.source.join(WORKFLOW);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    desk
+}
+
 /// A clone has to hold the invented originals, because no publisher serves them, and nothing else under originals/.
 #[test]
 fn init_lets_git_keep_only_the_example_originals_and_adds_the_pinned_workflow() {
@@ -818,26 +876,8 @@ fn init_lets_git_keep_only_the_example_originals_and_adds_the_pinned_workflow() 
         "EX-LANTERN_2025-01-01.xml",
         "manifest.xml",
     ];
-    const WORKFLOW: &str = ".github/workflows/source-check.yml";
-    const CALLER: &str = "name: Source check\non:\n  push:\n  pull_request:\n  workflow_dispatch:\npermissions:\n  \
-                          contents: read\njobs:\n  checkable-law:\n    uses: \
-                          checkablelaw/actions/.github/workflows/source-check.yml@";
-    const TEA: &str = r#"#!/bin/sh
-case "$1" in
-  manifest) echo '{"format":1,"workspace":true,"packages":[{"dataset":"tea","path":"datasets/tea","programs":[]}]}' ;;
-  check-inputs) ;;
-  build-package) mkdir -p "$2" && echo one > "$2/source.json" ;;
-  *) exit 2 ;;
-esac
-"#;
-    let fresh = |label: &str| {
-        let desk = Desk::new(label);
-        fs::remove_dir_all(&desk.source).unwrap();
-        fs::create_dir(&desk.source).unwrap();
-        desk.release("1.0.0", TEA);
-        desk
-    };
-    let desk = fresh("init-git");
+    let named = "b1".repeat(20);
+    let desk = fresh("init-git", Some(&named));
     // Without the developer's own excludes and line endings, and never in a repository that a hook names.
     let git = |args: &[&str]| {
         let output = Command::new("git")
@@ -865,12 +905,8 @@ esac
     );
     assert!(!said.contains("Git ignores originals/"), "{said}");
     assert_eq!(fs::read_to_string(&own).unwrap(), "mine");
-    let workflow = fs::read_to_string(desk.source.join(WORKFLOW)).unwrap();
-    let commit = workflow.strip_prefix(CALLER).and_then(|rest| rest.strip_suffix('\n'));
-    assert!(
-        commit.is_some_and(|c| c.len() == 40 && c.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))),
-        "{workflow}"
-    );
+    assert!(said.contains(&named), "{said}");
+    assert_eq!(fs::read_to_string(desk.source.join(WORKFLOW)).unwrap(), caller(&named));
     for other in [
         "datasets/tea/originals/EX-LANTERN/other.pdf",
         "datasets/tea/originals/EX-LANTERN/other.xml",
@@ -898,7 +934,7 @@ esac
     assert_eq!(originals, example);
     assert!(kept.contains(&WORKFLOW) && kept.contains(&".gitignore"), "{kept:?}");
 
-    let desk = fresh("init-own-workflow");
+    let desk = fresh("init-own-workflow", Some(&named));
     let own = desk.source.join(WORKFLOW);
     fs::create_dir_all(own.parent().unwrap()).unwrap();
     fs::write(&own, "mine").unwrap();
@@ -906,6 +942,221 @@ esac
     let said = desk.stops(1, &["init", "tea", "--from", "../source-core-1.0.0"]);
     assert!(said.contains(&format!("already here: {WORKFLOW}")), "{said}");
     assert_eq!(tree(&desk.source), before);
+}
+
+/// A core from before releases named a workflow gets none, because any commit that check chose could be the wrong one.
+#[test]
+fn init_writes_no_workflow_for_a_release_that_names_none() {
+    let init = ["init", "tea", "--from", "../source-core-1.0.0"];
+    let desk = fresh("init-no-workflow", None);
+    let said = desk.passes(&init);
+    assert!(said.contains("names no Source check workflow"), "{said}");
+    assert!(!said.contains("wrote .github"), "{said}");
+    assert!(!desk.source.join(".github").exists());
+    assert!(desk.source.join("datasets/tea/Dataset.toml").is_file());
+
+    let desk = fresh("init-no-workflow-own", None);
+    let own = desk.source.join(WORKFLOW);
+    fs::create_dir_all(own.parent().unwrap()).unwrap();
+    fs::write(&own, "mine").unwrap();
+    desk.passes(&init);
+    assert_eq!(fs::read_to_string(&own).unwrap(), "mine");
+}
+
+#[test]
+fn an_update_moves_the_lock_and_the_official_workflow_together() {
+    let (old, new) = ("b1".repeat(20), "c2".repeat(20));
+    let desk = with_workflow("update-workflow", Some(&caller(&old)));
+    let next = desk.release("1.1.0", &CORE.replace("LINE", "two"));
+    name_workflow(&next, &new);
+    let update = ["update", "--from", next.to_str().unwrap()];
+    let (lock, workflow) = (desk.source.join("Source.lock"), desk.source.join(WORKFLOW));
+    let mut source = tree(&desk.source);
+
+    let said = desk.passes(&update);
+    assert!(
+        said.contains(&format!("{WORKFLOW}: checkablelaw/actions {old} is now {new}\n")),
+        "{said}"
+    );
+    assert!(
+        said.contains(&format!("git stash push -u Source.lock {WORKFLOW} <those files>")),
+        "{said}"
+    );
+    source.insert(lock, fs::read(next.join("Source.lock")).unwrap());
+    source.insert(workflow.clone(), caller(&new).into_bytes());
+    assert_eq!(tree(&desk.source), source);
+
+    let said = desk.passes(&update);
+    assert!(said.contains("nothing changed"), "{said}");
+    assert_eq!(tree(&desk.source), source);
+
+    // A Source that an older check left on the new core with the old workflow.
+    fs::write(&workflow, caller(&old)).unwrap();
+    let said = desk.passes(&update);
+    assert!(
+        said.contains("already pins source-core 1.1.0")
+            && said.contains(&format!("{WORKFLOW}: checkablelaw/actions {old} is now {new}\n")),
+        "{said}"
+    );
+    assert_eq!(tree(&desk.source), source);
+}
+
+#[test]
+fn an_update_leaves_a_workflow_of_your_own_and_adds_none() {
+    let (old, new) = ("b1".repeat(20), "c2".repeat(20));
+    let edited = caller(&old) + "    secrets: inherit\n";
+    for (label, own) in [("own", Some("mine")), ("edited", Some(edited.as_str())), ("none", None)] {
+        let desk = with_workflow(&format!("update-workflow-{label}"), own);
+        let next = desk.release("1.1.0", &CORE.replace("LINE", "two"));
+        name_workflow(&next, &new);
+        let mut source = tree(&desk.source);
+        let said = desk.passes(&["update", "--from", next.to_str().unwrap()]);
+        source.insert(
+            desk.source.join("Source.lock"),
+            fs::read(next.join("Source.lock")).unwrap(),
+        );
+        assert_eq!(tree(&desk.source), source, "{label}");
+        assert!(
+            said.contains("This update changed only Source.lock."),
+            "{label}: {said}"
+        );
+        let advice = said.lines().filter(|line| line.contains(&new)).count();
+        assert_eq!(advice, usize::from(own.is_some()), "{label}: {said}");
+        assert_eq!(desk.source.join(".github").exists(), own.is_some(), "{label}");
+    }
+
+    // A link is a file of your own, even when it leads to the official caller.
+    let desk = with_workflow("update-workflow-link", None);
+    let target = desk.root.join("caller.yml");
+    fs::write(&target, caller(&old)).unwrap();
+    let link = desk.source.join(WORKFLOW);
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let next = desk.release("1.1.0", &CORE.replace("LINE", "two"));
+    name_workflow(&next, &new);
+    desk.passes(&["update", "--from", next.to_str().unwrap()]);
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert_eq!(fs::read_to_string(&target).unwrap(), caller(&old));
+}
+
+/// The official workflow on a core that names none is the wrong pair, and the update has to say so.
+#[test]
+fn an_update_to_a_release_that_names_no_workflow_says_which_one_stays() {
+    let old = "b1".repeat(20);
+    let desk = with_workflow("update-workflow-unnamed", Some(&caller(&old)));
+    let next = desk.release("1.1.0", &CORE.replace("LINE", "two"));
+    let said = desk.passes(&["update", "--from", next.to_str().unwrap()]);
+    assert!(
+        said.lines()
+            .any(|line| line.contains("names no Source check workflow") && line.contains(&old)),
+        "{said}"
+    );
+    assert_eq!(fs::read_to_string(desk.source.join(WORKFLOW)).unwrap(), caller(&old));
+    assert!(desk.passes(&["test"]).contains("source-core 1.1.0"));
+}
+
+#[test]
+fn an_update_that_cannot_write_the_workflow_keeps_the_lock() {
+    use std::os::unix::fs::PermissionsExt;
+    let (old, new) = ("b1".repeat(20), "c2".repeat(20));
+    let desk = with_workflow("update-workflow-failed", Some(&caller(&old)));
+    let next = desk.release("1.1.0", &CORE.replace("LINE", "two"));
+    name_workflow(&next, &new);
+    let folder = desk.source.join(".github/workflows");
+    let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o555);
+    // Root writes where no one may, so this failure cannot be made as root.
+    if fs::write(folder.join("probe"), "").is_ok() {
+        allow(0o755);
+        return;
+    }
+    let before = tree(&desk.source);
+    let said = desk.stops(2, &["update", "--from", next.to_str().unwrap()]);
+    allow(0o755);
+    assert!(said.contains("still pins source-core 1.0.0"), "{said}");
+    assert_eq!(tree(&desk.source), before);
+    assert!(desk.passes(&["test"]).contains("source-core 1.0.0"));
+}
+
+#[test]
+fn a_release_whose_named_workflow_cannot_be_trusted_changes_nothing() {
+    let (old, new) = ("b1".repeat(20), "c2".repeat(20));
+    let valid = |release: &Path| source_check(&new, &fs::read(release.join("Source.lock")).unwrap());
+    type Spoil = fn(&str) -> String;
+    let spoiled: [(i32, &str, Spoil); 7] = [
+        (1, "another Source.lock", |_| {
+            source_check(&"c2".repeat(20), b"another lock")
+        }),
+        (2, "unknown field", |text| text.to_owned() + "branch = \"main\"\n"),
+        (2, "one spelling", |text| "# trusted\n".to_owned() + text),
+        (2, "one spelling", |text| text.replace("\n\n", "\n")),
+        (2, "commit", |text| text.replace(&"c2".repeat(20), &"C2".repeat(20))),
+        (2, "commit", |text| text.replace(&"c2".repeat(20), "main")),
+        (2, "format 1", |text| text.replace("format = 1", "format = 2")),
+    ];
+    for (at, (code, says, spoil)) in spoiled.into_iter().enumerate() {
+        let desk = with_workflow(&format!("update-workflow-spoiled-{at}"), Some(&caller(&old)));
+        let next = desk.release("1.1.0", &CORE.replace("LINE", "two"));
+        fs::write(next.join("source-check.toml"), spoil(&valid(&next))).unwrap();
+        let (source, cores) = (tree(&desk.source), desk.cores());
+        let said = desk.stops(code, &["update", "--from", next.to_str().unwrap()]);
+        assert!(
+            said.contains("source-check.toml") && said.contains(says),
+            "{at}: {said}"
+        );
+        assert_eq!(tree(&desk.source), source, "{at}");
+        assert_eq!(desk.cores(), cores, "{at}");
+
+        let desk = fresh(&format!("init-workflow-spoiled-{at}"), Some(&new));
+        let release = desk.root.join("source-core-1.0.0");
+        fs::write(release.join("source-check.toml"), spoil(&valid(&release))).unwrap();
+        let said = desk.stops(code, &["init", "tea", "--from", "../source-core-1.0.0"]);
+        assert!(
+            said.contains("source-check.toml") && said.contains(says),
+            "{at}: {said}"
+        );
+        assert!(tree(&desk.source).is_empty() && desk.cores().is_empty(), "{at}");
+    }
+
+    // On a Mac this file would be read under a name that Linux doesn't open.
+    let desk = with_workflow("update-workflow-case", Some(&caller(&old)));
+    let next = desk.release("1.1.0", &CORE.replace("LINE", "two"));
+    fs::write(next.join("Source-Check.toml"), valid(&next)).unwrap();
+    let source = tree(&desk.source);
+    let said = desk.stops(2, &["update", "--from", next.to_str().unwrap()]);
+    assert!(said.contains("Source-Check.toml"), "{said}");
+    assert_eq!(tree(&desk.source), source);
+}
+
+/// The three releases from before a release named its workflow keep the one they were published with.
+#[test]
+fn a_release_cannot_name_another_workflow_for_a_core_that_has_one() {
+    let pair = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/source-check/0.20.0-article-span.2");
+    let lock = fs::read(pair.join("Source.lock")).unwrap();
+    let named = fs::read_to_string(pair.join("source-check.toml")).unwrap();
+    assert_eq!(named, source_check("bb88f96a3a85c5c8cc0f559b3ac22f5442948e7b", &lock));
+    let desk = with_workflow("update-workflow-known", None);
+    let release = desk.root.join("source-core-0.20.0-article-span.2");
+    fs::create_dir(&release).unwrap();
+    fs::write(release.join("Source.lock"), &lock).unwrap();
+    let update = ["update", "--from", release.to_str().unwrap()];
+    let source = tree(&desk.source);
+
+    // The pair as it was published passes, and the update goes on to the core, which this folder lacks.
+    fs::write(release.join("source-check.toml"), &named).unwrap();
+    let said = desk.stops(2, &update);
+    assert!(
+        said.contains("0.20.0-article-span.2") && !said.contains("source-check.toml"),
+        "{said}"
+    );
+
+    fs::write(release.join("source-check.toml"), source_check(&"c2".repeat(20), &lock)).unwrap();
+    let said = desk.stops(1, &update);
+    assert!(
+        said.contains("source-check.toml") && said.contains("bb88f96a3a85c5c8cc0f559b3ac22f5442948e7b"),
+        "{said}"
+    );
+    assert_eq!(tree(&desk.source), source);
 }
 
 #[test]

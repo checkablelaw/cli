@@ -7,7 +7,6 @@ macro_rules! template {
 }
 
 const TEMPLATE: &[(&str, &[u8])] = template![
-    ".github/workflows/source-check.yml",
     "NOTICE",
     "datasets/examplia/PROVENANCE.md",
     "datasets/examplia/outline.json",
@@ -18,7 +17,6 @@ const TEMPLATE: &[(&str, &[u8])] = template![
     "datasets/examplia/originals/EX-LANTERN/EX-LANTERN_2025-01-01.xml",
     "datasets/examplia/originals/EX-LANTERN/manifest.xml",
 ];
-const WORKFLOW: &str = ".github/workflows/source-check.yml";
 const ATTRIBUTES: &str = ".gitattributes";
 /// The template's rules for the files above, which keep Git from changing their line endings.
 const RULES: &str = include_str!("../../init/.gitattributes");
@@ -51,18 +49,13 @@ pub(super) fn run(cores: &Path, name: &str, from: Option<&Path>, report: &mut Di
     for (path, bytes) in TEMPLATE {
         files.push((path.replacen("examplia", name, 1), bytes.to_vec()));
     }
-    let there = in_the_way(&root, files.iter().map(|(path, _)| path.as_str()))?;
-    if !there.is_empty() {
-        return Err(Stop::Failed(format!(
-            "already here: {}. check source init writes over no file. Nothing was written\n",
-            there.join(", ")
-        )));
-    }
+    clear(&root, files.iter().map(|(path, _)| path.as_str()))?;
     let own_rules = !spelled(&root, ATTRIBUTES)?.is_empty();
     if !own_rules {
         files.push((ATTRIBUTES.into(), RULES.into()));
     }
-    if spelled(&root, LOCK)?.is_empty() {
+    // The release is read to its end before a core is installed, so a release that can't be followed leaves nothing.
+    let named = if spelled(&root, LOCK)?.is_empty() {
         let Some(release) = from else {
             return Err(Usage(format!(
                 "check downloads no core: unpack a release from {RELEASES}, and give its folder with check source init \
@@ -73,13 +66,27 @@ pub(super) fn run(cores: &Path, name: &str, from: Option<&Path>, report: &mut Di
         let path = release.join(LOCK);
         let bytes = read_lock(&path)?;
         let lock = Lock::parse(&bytes, &path)?;
+        let named = workflow::named(Some(release), &bytes)?;
+        if named.is_some() {
+            clear(&root, [WORKFLOW].into_iter())?;
+        }
         let core = lock.path(cores)?;
         if !lock.verified(&core)? {
             lock.install(&core, release)?;
         }
         files.insert(0, (LOCK.into(), bytes));
+        named
     } else {
+        // Only after this does the release hold the lock of this Source.
         install(cores, from)?;
+        let named = workflow::named(from, &read_lock(Path::new(LOCK))?)?;
+        if named.is_some() {
+            clear(&root, [WORKFLOW].into_iter())?;
+        }
+        named
+    };
+    if let Some(commit) = &named {
+        files.push((WORKFLOW.into(), workflow::caller(commit).into_bytes()));
     }
 
     let mut made = Vec::new();
@@ -91,11 +98,20 @@ pub(super) fn run(cores: &Path, name: &str, from: Option<&Path>, report: &mut Di
             "{}{said}This dataset is invented. Replace the example and its rights evidence before sharing.\n\
              Git keeps the four example files in datasets/{name}/originals/EX-LANTERN/, which no publisher serves, and \
              ignores every other file under originals/. Keep downloaded files out of Git.\n\
-             {WORKFLOW} runs the Source check on GitHub. Change nothing in it: the Registry compares it byte for byte.\n\
-             {}",
+             {}{}",
             files
                 .iter()
                 .fold(String::new(), |all, (path, _)| all + "wrote " + path + "\n"),
+            match &named {
+                Some(commit) => format!(
+                    "{WORKFLOW} runs the Source check on GitHub at commit {commit} of checkablelaw/actions, which \
+                     this release names for its core. Change nothing in it: the Registry compares it byte for byte, \
+                     and check source update moves it together with {LOCK}.\n"
+                ),
+                None => "This release names no Source check workflow, so check wrote none. The Source works without \
+                         one.\n"
+                    .into(),
+            },
             if own_rules {
                 format!(
                     "Your own {ATTRIBUTES} stays as it is. Add these lines at its end before you commit, or Git can \
@@ -120,6 +136,18 @@ pub(super) fn run(cores: &Path, name: &str, from: Option<&Path>, report: &mut Di
             })
         }
     }
+}
+
+/// Stops when something is where one of `files` has to go.
+fn clear<'a>(root: &Path, files: impl Iterator<Item = &'a str>) -> Result<(), Stop> {
+    let there = in_the_way(root, files)?;
+    if there.is_empty() {
+        return Ok(());
+    }
+    Err(Stop::Failed(format!(
+        "already here: {}. check source init writes over no file. Nothing was written\n",
+        there.join(", ")
+    )))
 }
 
 /// What keeps `files` from being new under `root`: such a file, whatever its case, or something other than a folder

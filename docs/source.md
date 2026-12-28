@@ -64,13 +64,25 @@ Only run this if you intend to change the lock and have verified the new release
 check source update --from ../release
 ```
 
-`update` tests every package with the new core, lists the files that differ, and then pins the new core in `Source.lock`. It changes no other file of the Source. When it fails, the lock and the installed core stay as they were.
+`update` tests every package with the new core, lists the files that differ, and then pins the new core in `Source.lock`. When it fails, the lock and the installed core stay as they were.
+
+A release names the Source check workflow for its core in `source-check.toml`, beside its `Source.lock`: the commit of `checkablelaw/actions`, and the SHA-256 of that lock. When `.github/workflows/source-check.yml` is the official caller, unchanged, `update` sets it to that commit in the same step as the lock, so both change or neither does. It changes no other file of the Source.
+
+| The Source holds | `update` does |
+|---|---|
+| The official caller at another commit | Writes the named commit, together with `Source.lock`. |
+| The official caller, and the lock already pins this release | Writes the named commit alone. |
+| A workflow you changed, or a link | Leaves it, and names the commit in one line. |
+| No workflow | Adds none. A Source works without GitHub. |
+| The official caller, and the release names no workflow | Leaves it, and says which commit it still calls. |
+
+`update` stops before it writes anything when `source-check.toml` has another spelling than a release gives it, names another lock than the one beside it, or names another commit for a core whose workflow `check` knows. Those are 0.19.0, 0.20.0-datasets.4 and 0.20.0-article-span.2, released before the file existed. `check` says which workflow a release names. Which pairs a Registry accepts is the Registry's to say.
 
 `update` never runs code of the Source. When a package has a program of its own, it doesn't test or compare, and can pass with a core that refuses the Source. Run `check source test` and `check source build` before you commit.
 
 A new core can ask for changes in other files, such as `Source.toml`. If the new core refuses the Source without them, make them first and then run `update`. Build the package with the old core before that, because the old core may not read the changed files, and then `update` can't list what differs.
 
-Commit `Source.lock` together with every file you changed for the new core, and nothing else.
+Commit `Source.lock` together with the workflow, when `update` changed it, and every file you changed for the new core, and nothing else.
 
 ## Go back to the old core
 
@@ -92,7 +104,7 @@ If you haven't committed it, stash `Source.lock` and every file you changed for 
 git stash push -u Source.lock Source.toml
 ```
 
-Name only `Source.lock` when you changed nothing else for the new core.
+Name only `Source.lock` when you changed nothing else for the new core. When `update` changed the workflow, name `.github/workflows/source-check.yml` too: the line that `update` prints has both.
 
 Then install the old core and test. This works offline while the old core is in the cache:
 
@@ -124,7 +136,7 @@ check source manifest &&
 check source build --json
 ```
 
-`init` tests the invented example before reporting success. It writes `Source.toml` and `Source.lock` once at the root. Look in `datasets/examplia/` for `Dataset.toml`, `retrieval.toml`, `PROVENANCE.md` and `tests/cases.toml`. Git keeps the four example files in `originals/EX-LANTERN/`, which no publisher serves, and ignores every other file under `originals/` and the default `package/` output. Keep downloads out of Git. `init` also writes `.github/workflows/source-check.yml`, which runs the pinned Source check on GitHub, and stops if that file is already there. The built package at `package/datasets/examplia/` still uses `inputs/` internally.
+`init` tests the invented example before reporting success. It writes `Source.toml` and `Source.lock` once at the root. Look in `datasets/examplia/` for `Dataset.toml`, `retrieval.toml`, `PROVENANCE.md` and `tests/cases.toml`. Git keeps the four example files in `originals/EX-LANTERN/`, which no publisher serves, and ignores every other file under `originals/` and the default `package/` output. Keep downloads out of Git. `init` also writes `.github/workflows/source-check.yml`, which runs the Source check on GitHub at the commit that the release names for its core, and stops if that file is already there. For a release that names no workflow it writes none and says so. The built package at `package/datasets/examplia/` still uses `inputs/` internally.
 
 ## Add or select a dataset
 

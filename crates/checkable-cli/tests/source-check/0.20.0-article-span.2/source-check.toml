@@ -1,0 +1,5 @@
+format = 1
+
+[source-check]
+commit = "bb88f96a3a85c5c8cc0f559b3ac22f5442948e7b"
+lock_sha256 = "8047642d6362d4698bdb72d4483a1c09ed61efcfe6184dd3e3531b78346f3d5f"
