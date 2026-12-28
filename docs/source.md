@@ -1,14 +1,34 @@
 # A Source and its source-core
 
-`check source` installs one tool, source-core, at the exact version a Source pins, and runs it in the Source's folder. The core interprets `Source.toml`, checks the Source's files and builds its packages. The CLI can highlight a file declaration in `Source.toml` when the core reports a mismatch. `check` doesn't download a core: unpack a [release of source-core](https://github.com/checkablelaw/source-template/releases), and give its folder to `install` or `update` with `--from`. [source-core 0.19.0](https://github.com/checkablelaw/source-template/releases/tag/v0.19.0) has binaries for Linux only, so on a Mac `check source install` stops.
+`check source` installs one tool, source-core, at the exact version a Source pins, and runs it in the Source's folder. The core interprets `Source.toml`, checks the Source's files and builds its packages. The CLI can highlight a file declaration in `Source.toml` when the core reports a mismatch.
 
-Start in the root of a trusted Source. This example assumes the matching release is unpacked in `../source-core-0.19.0`. If the repository has no `Source.lock`, copy the matching lock unchanged from the trusted release before `install`. For a complete example from an empty directory, run `check docs building-a-source#installing-the-core` with CLI 0.4.0.
+`check source init`, `install` and `update` download the core from the [releases of source-core](https://github.com/checkablelaw/source-template/releases), for the three releases whose `Source.lock` `check` holds: 0.19.0, 0.20.0-datasets.4 and 0.20.0-article-span.2. They keep a binary only when it has the SHA-256 that lock names. No other command downloads a core. For another release, or offline, unpack the release and give its folder with `--from`: then nothing is downloaded. These releases have binaries for Linux only, so on a Mac the three commands stop before they ask for one.
+
+## Start a Source with one dataset
+
+In an empty folder, run:
 
 ```sh
-check source install --from ../source-core-0.19.0 &&
+check source init &&
+check source manifest &&
+check source build --json
+```
+
+`init` names the dataset after the folder, in lowercase ASCII letters and digits with `-` between them, and says which name it took. For another name, run `check source init examplia`. It takes source-core 0.20.0-article-span.2. With `--version 0.20.0-datasets.4` it takes that release, and with `--from ../release` the release you unpacked there, without a download. source-core 0.19.0 reads no datasets, so `init` starts no Source on it. A `Source.lock` that is already in the folder stays, and `init` installs the core it pins.
+
+`init` tests the invented example before reporting success. It writes `Source.toml` and `Source.lock` once at the root. Look in `datasets/<name>/` for `Dataset.toml`, `retrieval.toml`, `PROVENANCE.md` and `tests/cases.toml`. Git keeps the four example files in `originals/EX-LANTERN/`, which no publisher serves, and ignores every other file under `originals/` and the default `package/` output. Keep downloads out of Git. `init` also writes `.github/workflows/source-check.yml`, which runs the Source check on GitHub at the commit that the release names for its core, and stops if that file is already there. For a release that names no workflow it writes none and says so. The built package at `package/datasets/<name>/` still uses `inputs/` internally.
+
+## Work in an existing Source
+
+Start in the root of a trusted Source:
+
+```sh
+check source install &&
 check source test &&
 check source build package
 ```
+
+`install` downloads the core when `Source.lock` is, byte for byte, the lock of one of the three releases above. For any other lock, unpack the matching release and run `check source install --from ../release`. If the repository has no `Source.lock`, copy the matching lock unchanged from the trusted release before `install`.
 
 After installation, `test` and `build` work offline. Use a new or empty output directory. If `package` already exists, leave it intact and use another name, for example `check source build package-new`.
 
@@ -20,7 +40,7 @@ On failure, use `diagnostics[].reason`, `path`, `check`, `recovery` and `guide` 
 
 ## Source.lock
 
-The lock comes with a source-core release. Copy it unchanged and commit it. After that, only `check source update` writes it. A repository has one lock, in its root, also when it holds more packages.
+The lock comes with a source-core release. `check source init` writes it for a new Source. In any other Source, copy it unchanged from the release. Commit it. After that, only `check source update` writes it. A repository has one lock, in its root, also when it holds more packages.
 
 ```toml
 format = 1
@@ -44,7 +64,11 @@ If a cached core differs from the lock, `check` reports `cached_core_mismatch` a
 
 `check source lock -` checks a lock on stdin and prints it as JSON. It needs no Source and installs and runs nothing, so you can use it on a lock from someone you don't trust. The exit code is 0 for a valid lock, 1 for one that isn't, with the reason on stderr, and 2 when `check` could not run.
 
-## Move from source.lock
+## A Source from before datasets
+
+source-core 0.19.0 reads no `datasets` in `Source.toml`: it stops at that key. `check source install` downloads that core for a Source whose `Source.lock` is the one of 0.19.0, and `test` and `build` work as above. `init` starts no such Source, and the commands in the rest of this section are for this older kind only.
+
+### Move from source.lock
 
 `check` doesn't read the earlier `source.lock` in JSON, and `update` refuses a Source that still has it. Replace it once, by hand, with the lock of a release that reads `Source.toml`:
 
@@ -58,11 +82,13 @@ check source install --from ../source-core-0.19.0
 
 ## Update
 
-Only run this if you intend to change the lock and have verified the new release in `../release`:
+Only run this if you intend to change the lock:
 
 ```sh
-check source update --from ../release
+check source update
 ```
+
+Without an option, `update` takes source-core 0.20.0-article-span.2 by download. `--version` names another of the three releases that `check` holds the lock of. For any other release, or offline, verify the release, unpack it in `../release` and run `check source update --from ../release`.
 
 `update` tests every package with the new core, lists the files that differ, and then pins the new core in `Source.lock`. When it fails, the lock and the installed core stay as they were.
 
@@ -125,18 +151,6 @@ A Source that needs its own reader keeps it as a Cargo project in `reader/`, wit
 - The build and the reader run with your rights. Only run them for a Source you trust.
 
 A Source whose `Source.toml` names no such program needs no Rust. `check` builds nothing for a program in another language, such as `python3 parts.py`: whoever runs the Source needs that language installed.
-
-## Start a Source with one dataset
-
-In an empty folder, with a trusted core that supports datasets unpacked in `../release`, run:
-
-```sh
-check source init examplia --from ../release &&
-check source manifest &&
-check source build --json
-```
-
-`init` tests the invented example before reporting success. It writes `Source.toml` and `Source.lock` once at the root. Look in `datasets/examplia/` for `Dataset.toml`, `retrieval.toml`, `PROVENANCE.md` and `tests/cases.toml`. Git keeps the four example files in `originals/EX-LANTERN/`, which no publisher serves, and ignores every other file under `originals/` and the default `package/` output. Keep downloads out of Git. `init` also writes `.github/workflows/source-check.yml`, which runs the Source check on GitHub at the commit that the release names for its core, and stops if that file is already there. For a release that names no workflow it writes none and says so. The built package at `package/datasets/examplia/` still uses `inputs/` internally.
 
 ## Add or select a dataset
 

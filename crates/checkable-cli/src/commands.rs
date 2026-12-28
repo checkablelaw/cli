@@ -19,22 +19,32 @@ fn tree() -> Command {
     let release = option(
         "from",
         "RELEASE",
-        "Trusted local folder containing Source.lock and the core binary",
+        "Trusted local folder containing Source.lock and the core binary. No download.",
     );
+    // Under the name of the flag that prints check's own version, so that this one takes its place for these commands.
+    let core = Arg::new("version")
+        .long("version")
+        .action(ArgAction::Set)
+        .value_name("VERSION")
+        .conflicts_with("from")
+        .help("Download this source-core: 0.20.0-datasets.4 or 0.20.0-article-span.2 (default)");
+    let other = core
+        .clone()
+        .help("Download this source-core: 0.19.0, 0.20.0-datasets.4 or 0.20.0-article-span.2 (default)");
     let file = Arg::new("FILE").required(true);
     let raw = flag("raw", "Print the original text without terminal formatting");
     let records = option("records", "CSV", "Read records from this CSV").require_equals(true);
     let source = Command::new("source").about("Create, check or build a Source from its root")
-        .after_help("From an empty folder with a trusted dataset core in ../release:\n  check source init tea --from ../release\n  check source build --package datasets/tea\nIn an existing Source, install the matching core and run check source manifest to see dataset paths.")
-        .subcommand(Command::new("init").about("Create and test a Source with one invented dataset offline").arg(Arg::new("NAME").required(true).help("First dataset name, e.g. tea")).arg(release.clone()).arg(cache.clone()).after_help("Use an empty folder. Supply a trusted core with --from unless Source.lock already pins an installed core.\n  check source init tea --from ../release"))
+        .after_help("From an empty folder:\n  check source init\n  check source build\ninit, install and update download source-core from GitHub for Linux, and keep it only with the SHA-256 that check holds for that release. Offline, or for another release, unpack it in ../release:\n  check source init tea --from ../release\nIn an existing Source, run check source install, and check source manifest to see dataset paths.")
+        .subcommand(Command::new("init").about("Create and test a Source with one invented dataset").arg(Arg::new("NAME").help("First dataset name, e.g. tea (default: after this folder)")).arg(release.clone()).arg(core).arg(cache.clone()).after_help("Use an empty folder. Without --from, init downloads source-core, unless Source.lock already pins an installed core. It keeps a Source.lock that is there.\n  check source init\n  check source init tea --from ../release"))
         .subcommand(Command::new("lock").about("Inspect Source.lock as JSON without running the core").arg(Arg::new("-").help("Read a lock from stdin")))
-        .subcommand(Command::new("install").about("Install the core pinned by Source.lock. No download.").arg(release.clone()).arg(cache.clone()).after_help("If Source.lock is missing, restore it unchanged from a trusted release.\nFor the guide's unpacked 0.19.0 release, run:\n  check source install --from ../source-core-0.19.0\n  check source test"))
+        .subcommand(Command::new("install").about("Install the core pinned by Source.lock").arg(release.clone()).arg(cache.clone()).after_help("Without --from, install downloads the core when Source.lock is the lock of a release that check knows: 0.19.0, 0.20.0-datasets.4 or 0.20.0-article-span.2.\nIf Source.lock is missing, restore it unchanged from a trusted release.\nFor the guide's unpacked 0.19.0 release, run:\n  check source install --from ../source-core-0.19.0\n  check source test"))
         .subcommand(Command::new("test").about("Check files and expected answers offline").arg(package.clone()).arg(cache.clone()).after_help("If bytes differ, restore a trusted original or stop. Never rewrite digests to pass."))
         .subcommand(Command::new("build").about("Build checked packages offline").arg(Arg::new("FOLDER").help("New or empty destination (default: package)")).arg(package.clone()).arg(cache.clone()).after_help("Keep existing packages intact. For a fresh directory:\n  check source build package-new --json\nGuide:\n  check docs building-a-source#reusing-the-core-offline"))
         .subcommand(Command::new("restore").about("List missing originals offline. Verify all before restoring any.").arg(package.clone()).arg(cache.clone()).arg(flag("fetch", "Download missing XML from supported publishers")).arg(option("from-package", "DIR", "Restore one dataset from a built package containing source.json and inputs/").conflicts_with("fetch")))
         .subcommand(Command::new("reader").about("Build only the Source's Rust reader offline").arg(package).arg(cache.clone()))
         .subcommand(Command::new("manifest").about("Inspect Source.toml through the installed core as JSON").arg(cache.clone()))
-        .subcommand(Command::new("update").about("Compare cores, then change the lock and the official workflow. Not a repair command.").arg(release.required(true)).arg(cache.clone()));
+        .subcommand(Command::new("update").about("Compare cores, then change the lock and the official workflow. Not a repair command.").arg(release).arg(other).arg(cache.clone()).after_help("Without --from, update downloads source-core 0.20.0-article-span.2, or the release after --version.\n  check source update\n  check source update --version 0.19.0\n  check source update --from ../release"));
     let law = Command::new("law").about("Check a VLRS file, run or standard; compare one citation with a local Source")
         .arg(Arg::new("PATH").required(true)).arg(cache).arg(raw.clone())
         .arg(option("source","DIR","Compare article, paragraph, edition, dates and status without fetching").conflicts_with_all(["cache","fetch","standard"]))
@@ -115,7 +125,7 @@ fn tree() -> Command {
             .subcommand(Command::new("receipt").about("Read one of your receipts").arg(Arg::new("RECEIPT").required(true))))
         .subcommand(Command::new("docs").about("List or read the bundled offline guides").arg(raw).arg(Arg::new("TOPIC").help("Guide name or topic#section")).after_help("Example:\n  check docs building-a-source#installing-the-core"))
         .subcommand(Command::new("mcp").about("Serve read_docs and finding tools over MCP on stdin"))
-        .after_help("For command options, try:\n  check source --help\nFor a first build:\n  check docs building-a-source#installing-the-core\nOnly --fetch, finding submission and receipt use the network. Findings need CHECK_API_URL and CHECK_TOKEN.");
+        .after_help("For command options, try:\n  check source --help\nFor a first build:\n  check docs building-a-source#installing-the-core\nOnly --fetch, finding submission and receipt, and check source init, install and update without --from use the network. Findings need CHECK_API_URL and CHECK_TOKEN.");
     root.build();
     root
 }

@@ -24,6 +24,8 @@ esac
 struct Desk {
     root: PathBuf,
     source: PathBuf,
+    /// Where check looks for a release that it downloads: nowhere, unless a test serves one.
+    mirror: String,
 }
 
 #[test]
@@ -321,7 +323,11 @@ impl Desk {
         let source = root.join("source");
         fs::create_dir_all(&source).unwrap();
         fs::write(source.join("facts.json"), "{\"version\": \"0.1.0\"}\n").unwrap();
-        let desk = Desk { root, source };
+        let desk = Desk {
+            root,
+            source,
+            mirror: "http://127.0.0.1:1".into(),
+        };
         desk.names(&[(".", "")]);
         let first = desk.release("1.0.0", &CORE.replace("LINE", "one"));
         fs::copy(first.join("Source.lock"), desk.source.join("Source.lock")).unwrap();
@@ -356,6 +362,7 @@ impl Desk {
         Command::new(env!("CARGO_BIN_EXE_check"))
             .current_dir(&self.source)
             .env("XDG_CACHE_HOME", self.root.join("cache"))
+            .env("CHECK_SOURCE_RELEASES", &self.mirror)
             .arg("source")
             .args(args)
             .output()
@@ -420,10 +427,10 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 #[test]
 fn an_installed_core_tests_and_builds_without_its_release() {
     let desk = Desk::new("offline");
-    assert!(
-        desk.stops(2, &["test"])
-            .contains("check source install --from ../release")
-    );
+    let said = desk.stops(2, &["test"]);
+    assert!(said.contains("check source install --from ../release"), "{said}");
+    // The advice starts with the command that downloads, for a release that check knows.
+    assert!(said.contains("Run check source install first"), "{said}");
     desk.install();
     fs::remove_dir_all(desk.root.join("source-core-1.0.0")).unwrap();
     assert!(desk.passes(&["install"]).contains("already installed"));
@@ -1133,6 +1140,7 @@ fn a_release_whose_named_workflow_cannot_be_trusted_changes_nothing() {
 fn a_release_cannot_name_another_workflow_for_a_core_that_has_one() {
     let pair = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/source-check/0.20.0-article-span.2");
     let lock = fs::read(pair.join("Source.lock")).unwrap();
+    assert_eq!(lock, DEFAULT);
     let named = fs::read_to_string(pair.join("source-check.toml")).unwrap();
     assert_eq!(named, source_check("bb88f96a3a85c5c8cc0f559b3ac22f5442948e7b", &lock));
     let desk = with_workflow("update-workflow-known", None);
@@ -1160,23 +1168,194 @@ fn a_release_cannot_name_another_workflow_for_a_core_that_has_one() {
 }
 
 #[test]
-fn install_and_update_explain_where_to_get_a_release() {
+fn install_explains_where_to_get_a_release_that_check_does_not_know() {
     let desk = Desk::new("from");
-    for (word, page) in [("install", "/releases/tag/v1.0.0"), ("update", "/releases")] {
-        let said = desk.stops(2, &[word]);
-        let from = format!("https://github.com/checkablelaw/source-template{page}");
-        let advice = format!("check source {word} --from ../release");
-        assert!(
-            said.contains(&from) && said.lines().any(|line| line.trim() == advice),
-            "{said}"
-        );
-    }
+    let said = desk.stops(2, &["install"]);
+    assert!(
+        said.contains("https://github.com/checkablelaw/source-template/releases/tag/v1.0.0")
+            && said
+                .lines()
+                .any(|line| line.trim() == "check source install --from ../release"),
+        "{said}"
+    );
     desk.stops(2, &["test", "--from", "../source-core-1.0.0"]);
     let law = Command::new(env!("CARGO_BIN_EXE_check"))
         .args(["law", "x", "--from", "y"])
         .output()
         .unwrap();
     assert!(String::from_utf8(law.stderr).unwrap().contains("unknown option --from"));
+}
+
+/// The lock of the release that init and update take when no option names one.
+const DEFAULT: &[u8] = include_bytes!("../cores/0.20.0-article-span.2.lock");
+
+/// Serves `body` for every request, and counts the requests.
+fn mirror(body: &'static str) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.server_addr());
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = std::sync::Arc::clone(&asked);
+    std::thread::spawn(move || {
+        for request in server.incoming_requests() {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = request.respond(tiny_http::Response::from_string(body));
+        }
+    });
+    (url, asked)
+}
+
+#[test]
+fn init_names_the_dataset_after_its_folder_unless_you_name_it() {
+    let mut desk = fresh("init-name", None);
+    // A core that takes whichever one dataset Source.toml lists.
+    let listed = r#"manifest) d=$(sed -n 's/^datasets = \["\(.*\)"\]$/\1/p' Source.toml); echo "{\"format\":1,\"workspace\":true,\"packages\":[{\"dataset\":\"$d\",\"path\":\"datasets/$d\",\"programs\":[]}]}" ;;"#;
+    let tea = TEA.lines().find(|line| line.contains("manifest)")).unwrap();
+    desk.release("1.0.0", &TEA.replace(tea, listed));
+    let from = ["--from", "../source-core-1.0.0"];
+    // ø has one spelling in Unicode, so every filesystem gives the folder's name back as it is written here.
+    for (folder, name) in [("My Tea_2", "my-tea-2"), ("--Thø--", "th"), ("tea", "tea")] {
+        desk.source = desk.root.join(folder);
+        fs::create_dir(&desk.source).unwrap();
+        let said = desk.passes(&[&["init"][..], &from].concat());
+        assert!(
+            said.contains(&format!("The dataset is named {name}, after this folder")),
+            "{said}"
+        );
+        assert!(
+            desk.source.join(format!("datasets/{name}/Dataset.toml")).is_file(),
+            "{folder}"
+        );
+        let toml = fs::read_to_string(desk.source.join("Source.toml")).unwrap();
+        assert!(toml.starts_with(&format!("datasets = [\"{name}\"]\n")), "{toml}");
+    }
+    desk.source = desk.root.join("___");
+    fs::create_dir(&desk.source).unwrap();
+    let said = desk.stops(2, &[&["init"][..], &from].concat());
+    assert!(said.contains("check source init <name>"), "{said}");
+    assert!(tree(&desk.source).is_empty());
+    let said = desk.passes(&[&["init", "mint"][..], &from].concat());
+    assert!(!said.contains("after this folder"), "{said}");
+    assert!(desk.source.join("datasets/mint/Dataset.toml").is_file());
+}
+
+/// check takes a release without a folder only when it holds that release's lock, and never both ways at once.
+#[test]
+fn only_a_release_that_check_knows_is_taken_without_a_folder() {
+    let (url, asked) = mirror("not the core");
+    let mut desk = with_workflow("trusted-options", Some(&caller(&"b1".repeat(20))));
+    desk.mirror = url;
+    let (source, cores) = (tree(&desk.source), desk.cores());
+    for args in [
+        &["update", "--version", "9.9.9"][..],
+        &["update", "--version", "0.20.0"],
+        &["update", "--version", "v0.19.0"],
+        &["update", "--version", "0.19.0", "--from", "../source-core-1.0.0"],
+        &["init", "tea", "--version", "9.9.9"],
+        &["init", "tea", "--version", "0.19.0", "--from", "../source-core-1.0.0"],
+    ] {
+        let said = desk.stops(2, args);
+        assert!(said.contains("--from"), "{args:?}: {said}");
+        let unknown = !args.contains(&"../source-core-1.0.0");
+        let listed = said.contains("0.19.0, 0.20.0-datasets.4, 0.20.0-article-span.2");
+        assert_eq!(listed, unknown, "{args:?}: {said}");
+    }
+    assert!(desk.stops(2, &["update", "--version"]).contains("--version needs"));
+    // init keeps a lock that is there, so it takes no other version beside it.
+    let mut cloned = fresh("trusted-lock", None);
+    cloned.mirror.clone_from(&desk.mirror);
+    fs::copy(
+        cloned.root.join("source-core-1.0.0/Source.lock"),
+        cloned.source.join("Source.lock"),
+    )
+    .unwrap();
+    let only_lock = tree(&cloned.source);
+    let said = cloned.stops(1, &["init", "tea", "--version", "0.20.0-datasets.4"]);
+    assert!(
+        said.contains("Source.lock") && said.contains("1.0.0") && said.contains("Nothing was written"),
+        "{said}"
+    );
+    assert_eq!(tree(&cloned.source), only_lock);
+    assert!(cloned.cores().is_empty());
+    // 0.19.0 reads no datasets, and the example that init writes has one: init says so, and asks for no core.
+    let mut empty = fresh("trusted-first", None);
+    empty.mirror.clone_from(&desk.mirror);
+    for args in [
+        &["init", "--version", "0.19.0"][..],
+        &["init", "tea", "--version", "0.19.0"],
+    ] {
+        let said = empty.stops(2, args);
+        assert!(
+            said.contains("datasets") && said.contains("0.20.0-datasets.4"),
+            "{args:?}: {said}"
+        );
+    }
+    assert!(tree(&empty.source).is_empty() && empty.cores().is_empty());
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(tree(&desk.source), source);
+    assert_eq!(desk.cores(), cores);
+}
+
+/// The binaries that a release has are for Linux, so only there does check get as far as a download.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_download_that_fails_or_has_other_bytes_changes_nothing() {
+    let (url, asked) = mirror("#!/bin/sh\necho not the core\n");
+    for (mirror, code) in [("http://127.0.0.1:1".to_owned(), 2), (url, 1)] {
+        let says = "Nothing was installed";
+        let reason = if code == 2 { "core_download_failed" } else { "SHA-256" };
+        let mut desk = with_workflow(&format!("download-update-{code}"), Some(&caller(&"b1".repeat(20))));
+        desk.mirror = mirror.clone();
+        let (source, cores) = (tree(&desk.source), desk.cores());
+        for args in [&["update"][..], &["update", "--version", "0.20.0-article-span.2"]] {
+            let said = desk.stops(code, args);
+            assert!(said.contains(says) && said.contains(reason), "{args:?}: {said}");
+            assert!(
+                said.contains("/v0.20.0-article-span.2/source-core-0.20.0-article-span.2-"),
+                "{said}"
+            );
+            assert_eq!(tree(&desk.source), source);
+            assert_eq!(desk.cores(), cores);
+        }
+
+        let mut desk = fresh(&format!("download-init-{code}"), None);
+        desk.mirror = mirror;
+        for args in [
+            &["init"][..],
+            &["init", "tea"],
+            &["init", "--version", "0.20.0-datasets.4"],
+        ] {
+            let said = desk.stops(code, args);
+            assert!(said.contains(reason), "{args:?}: {said}");
+            assert!(tree(&desk.source).is_empty() && desk.cores().is_empty(), "{args:?}");
+        }
+
+        // A clone of a Source on a release that check knows: install fetches its core, and nothing else does.
+        fs::write(desk.source.join("Source.lock"), DEFAULT).unwrap();
+        let source = tree(&desk.source);
+        let said = desk.stops(code, &["install"]);
+        assert!(said.contains(reason), "{said}");
+        for args in [&["test"][..], &["build"], &["manifest"]] {
+            assert!(desk.stops(2, args).contains("isn't installed here"), "{args:?}");
+        }
+        assert_eq!(tree(&desk.source), source);
+        assert!(desk.cores().is_empty());
+    }
+    // Two updates, three inits and one install went to the mirror, and no test, build or manifest did.
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 6);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn no_release_has_a_core_for_a_mac_yet_and_check_says_so_before_it_asks() {
+    let (url, asked) = mirror("not the core");
+    let mut desk = fresh("download-mac", None);
+    desk.mirror = url;
+    for args in [&["init"][..], &["init", "--version", "0.20.0-datasets.4"]] {
+        let said = desk.stops(2, args);
+        assert!(said.contains("has no build for this platform"), "{said}");
+    }
+    assert!(tree(&desk.source).is_empty() && desk.cores().is_empty());
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 
 /// Gives the Source a reader in Rust that uses a vendored crate and leaves a file when it runs.

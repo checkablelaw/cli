@@ -25,6 +25,8 @@ pub struct Args {
     pub cache: Option<PathBuf>,
     pub standard: Option<PathBuf>,
     pub from: Option<PathBuf>,
+    /// The release of source-core that `check source init` or `update` was asked for.
+    pub core_version: Option<String>,
     pub from_package: Option<PathBuf>,
     pub package: Option<PathBuf>,
     pub source: Option<PathBuf>,
@@ -58,6 +60,15 @@ fn parse(raw: impl Iterator<Item = OsString>) -> Result<Args, Usage> {
             "--cache" => args.cache = Some(path("--cache")?),
             "--standard" => args.standard = Some(path("--standard")?),
             "--from" => args.from = Some(path("--from")?),
+            // Elsewhere --version asks for the version of check itself.
+            "--version"
+                if matches!(args.words.as_slice(), [source, command, ..]
+                    if source == "source" && matches!(command.as_str(), "init" | "update")) =>
+            {
+                args.core_version = Some(raw.next().ok_or_else(|| {
+                    Usage("--version needs a version of source-core, such as 0.20.0-datasets.4".into())
+                })?);
+            }
             "--from-package" if args.from_package.is_none() => args.from_package = Some(path("--from-package")?),
             "--package" => {
                 let member = path("--package")?;

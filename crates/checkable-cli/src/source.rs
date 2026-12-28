@@ -28,6 +28,136 @@ const PLATFORMS: [&str; 4] = [
 ];
 const RELEASES: &str = "https://github.com/checkablelaw/source-template/releases";
 const PACKAGE: &str = "package";
+/// The releases of source-core that check takes without a folder, each with its `Source.lock` byte for byte, as
+/// `checkablelaw/actions` holds them under `source-check/cores/`. check downloads only the binary, and keeps it only
+/// when it has the SHA-256 that this lock names.
+const TRUSTED: [(&str, &[u8]); 3] = [
+    ("0.19.0", include_bytes!("../cores/0.19.0.lock")),
+    ("0.20.0-datasets.4", include_bytes!("../cores/0.20.0-datasets.4.lock")),
+    (
+        "0.20.0-article-span.2",
+        include_bytes!("../cores/0.20.0-article-span.2.lock"),
+    ),
+];
+/// The release that init and update take when no option names one: the one whose Source check reads datasets. It is
+/// named here and not found as the newest, so that a new release reaches a maker only through a check that holds its
+/// lock.
+const DEFAULT: &str = "0.20.0-article-span.2";
+/// The lock of the one release in [`TRUSTED`] from before a Source had datasets.
+const BEFORE_DATASETS: &[u8] = TRUSTED[0].1;
+/// Names another place than [`RELEASES`] to download a binary from. The bytes are compared with the lock all the same.
+const MIRROR: &str = "CHECK_SOURCE_RELEASES";
+
+/// Where a core comes from.
+enum Origin<'a> {
+    /// A folder that holds an unpacked release.
+    Folder(&'a Path),
+    /// One of [`TRUSTED`], by its lock, whose binary check downloads.
+    Trusted(&'static [u8]),
+}
+
+impl<'a> Origin<'a> {
+    fn of(from: Option<&'a Path>, version: Option<&str>) -> Result<Self, Usage> {
+        let wanted = match (from, version) {
+            (Some(_), Some(_)) => {
+                return Err(Usage(
+                    "--from and --version don't go together: the folder after --from holds one release".into(),
+                ));
+            }
+            (Some(release), None) => return Ok(Origin::Folder(release)),
+            (None, version) => version.unwrap_or(DEFAULT),
+        };
+        let known = TRUSTED.iter().find(|(version, _)| *version == wanted);
+        known.map(|(_, lock)| Origin::Trusted(lock)).ok_or_else(|| {
+            let held: Vec<&str> = TRUSTED.iter().map(|(version, _)| *version).collect();
+            Usage(format!(
+                "check downloads no source-core {wanted:?}: it takes {}. For another release, unpack it from \
+                 {RELEASES} and give its folder with --from",
+                held.join(", ")
+            ))
+        })
+    }
+
+    /// The lock of this release, with its bytes.
+    fn lock(&self) -> Result<(Vec<u8>, Lock), Stop> {
+        match self {
+            Origin::Folder(release) => {
+                let path = release.join(LOCK);
+                let bytes = read_lock(&path)?;
+                let lock = Lock::parse(&bytes, &path)?;
+                Ok((bytes, lock))
+            }
+            Origin::Trusted(bytes) => Ok((bytes.to_vec(), Lock::parse(bytes, Path::new(LOCK))?)),
+        }
+    }
+
+    fn folder(&self) -> Option<&'a Path> {
+        match self {
+            Origin::Folder(release) => Some(release),
+            Origin::Trusted(_) => None,
+        }
+    }
+
+    /// Keeps the core that `lock` pins at `path`.
+    fn install(&self, lock: &Lock, path: &Path) -> Result<(), Stop> {
+        match self {
+            Origin::Folder(release) => lock.install(path, release),
+            Origin::Trusted(_) => {
+                let base = std::env::var(MIRROR).unwrap_or_else(|_| format!("{RELEASES}/download"));
+                let (bytes, url) = download(lock, &base)?;
+                lock.place(path, &bytes, &url)
+            }
+        }
+    }
+}
+
+/// The binary of a release for this platform from under `base`, with the URL it came from. The caller compares the
+/// bytes with the lock, so it doesn't matter who serves them.
+#[cfg(feature = "fetch")]
+fn download(lock: &Lock, base: &str) -> Result<(Vec<u8>, String), Stop> {
+    // No request goes out for a platform that the release has no binary for.
+    lock.digest()?;
+    let url = format!(
+        "{}/v{version}/source-core-{version}-{}",
+        base.trim_end_matches('/'),
+        platform(),
+        version = lock.version
+    );
+    let failed = |problem: String| {
+        Stop::Unavailable(Issue::new(
+            "core_download_failed",
+            None,
+            format!(
+                "{url}: {}. Nothing was installed or written",
+                problem.replace(char::is_control, " ")
+            ),
+        ))
+    };
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(120)))
+        .build()
+        .new_agent();
+    let mut response = agent
+        .get(&url)
+        .header("User-Agent", cache::user_agent(std::env::var("CHECK_USER_AGENT").ok()))
+        .call()
+        .map_err(|e| failed(e.to_string()))?;
+    let bytes = response
+        .body_mut()
+        .with_config()
+        .limit(64 * 1024 * 1024)
+        .read_to_vec()
+        .map_err(|e| failed(e.to_string()))?;
+    Ok((bytes, url))
+}
+
+#[cfg(not(feature = "fetch"))]
+fn download(_: &Lock, _: &str) -> Result<(Vec<u8>, String), Stop> {
+    Err(Usage(format!(
+        "this build of check downloads no core: unpack the release from {RELEASES} and give its folder with --from"
+    ))
+    .into())
+}
 /// The Rust that builds a reader, the same for every maker and in CI, whatever a rust-toolchain.toml says.
 const RUST: &str = "1.88";
 
@@ -134,25 +264,21 @@ pub fn run(words: &[&str], args: &Args) -> Result<Outcome, Usage> {
                 .into(),
         ));
     }
-    if from.is_some() && !matches!(words, ["install" | "update"] | ["init", _]) {
+    if from.is_some() && !matches!(words, ["install" | "update" | "init"] | ["init", _]) {
         return Err(Usage("--from goes with check source init, install and update".into()));
+    }
+    let version = args.core_version.as_deref();
+    if version.is_some() && !matches!(words, ["update" | "init"] | ["init", _]) {
+        return Err(Usage("--version goes with check source init and update".into()));
     }
     let mut report = Diagnostics::default();
     let done = match words {
-        ["init", name] => init::run(&cores, name, from, &mut report),
+        ["init"] => init::run(&cores, None, from, version, &mut report),
+        ["init", name] => init::run(&cores, Some(name), from, version, &mut report),
         ["install"] => install(&cores, from),
-        ["update"] => match from {
-            Some(release) => update(&cores, release, args.cache.as_deref()),
-            None => Err(Stop::Usage(Usage(cache_flag(args.cache.as_deref()).map_or_else(
-                || "Specify a trusted release with --from and reuse your cache.".into(),
-                |flag| {
-                    format!(
-                        "check downloads no core: unpack a trusted release from {RELEASES}.\n\
-                 To change the lock to the release in ../release, run:\ncheck source update --from ../release{flag}"
-                    )
-                },
-            )))),
-        },
+        ["update"] => Origin::of(from, version)
+            .map_err(Stop::from)
+            .and_then(|origin| update(&cores, &origin, args.cache.as_deref())),
         ["test"] => test(&cores, only, &mut report),
         ["restore"] => restore::run(&cores, args, &mut report),
         ["reader"] => only_reader(&cores, only),
@@ -166,8 +292,11 @@ pub fn run(words: &[&str], args: &Args) -> Result<Outcome, Usage> {
     Ok(report.finish(words[0], done, args))
 }
 
+/// Installs the core that `Source.lock` pins: from the folder after `--from`, or by download when the lock is one of
+/// [`TRUSTED`]. The lock decides, so a clone of a Source gets the core its maker pinned.
 fn install(cores: &Path, from: Option<&Path>) -> Result<String, Stop> {
-    let lock = Lock::read(Path::new(LOCK))?;
+    let bytes = read_lock(Path::new(LOCK))?;
+    let lock = Lock::parse(&bytes, Path::new(LOCK))?;
     if let Some(release) = from
         && Lock::read(&release.join(LOCK))? != lock
     {
@@ -180,18 +309,23 @@ fn install(cores: &Path, from: Option<&Path>) -> Result<String, Stop> {
     if lock.verified(&path)? {
         return Ok(format!("{} is already installed\n", lock.name()));
     }
-    let Some(release) = from else {
-        return Err(Stop::Unavailable(Issue::new(
-            "core_not_installed",
-            Some(path),
-            format!(
-                "{} isn't installed here, and check downloads no core: unpack that release from {RELEASES}/tag/v{}",
-                lock.name(),
-                lock.version
-            ),
-        )));
+    let origin = match (from, TRUSTED.iter().find(|(_, known)| *known == bytes)) {
+        (Some(release), _) => Origin::Folder(release),
+        (None, Some((_, known))) => Origin::Trusted(known),
+        (None, None) => {
+            return Err(Stop::Unavailable(Issue::new(
+                "core_not_installed",
+                Some(path),
+                format!(
+                    "{} isn't installed here, and check downloads only the releases it knows: unpack this one from \
+                     {RELEASES}/tag/v{}",
+                    lock.name(),
+                    lock.version
+                ),
+            )));
+        }
     };
-    lock.install(&path, release)?;
+    origin.install(&lock, &path)?;
     Ok(format!("installed {}\n", lock.name()))
 }
 
@@ -383,13 +517,11 @@ fn package_in(
 /// Changes the Source only as its last step, so that whatever goes wrong before it leaves the Source on the core it
 /// had. That step is `Source.lock` and, with it, a workflow that is the official caller at another commit than the
 /// release names: both or neither. A workflow of the maker's own stays, and a missing one stays missing.
-fn update(cores: &Path, release: &Path, cache: Option<&Path>) -> Result<String, Stop> {
+fn update(cores: &Path, origin: &Origin, cache: Option<&Path>) -> Result<String, Stop> {
     let was = read_lock(Path::new(LOCK))?;
     let old = Lock::parse(&was, Path::new(LOCK))?;
-    let path = release.join(LOCK);
-    let bytes = read_lock(&path)?;
-    let new = Lock::parse(&bytes, &path)?;
-    let (moved, note) = match (workflow::held()?, workflow::named(Some(release), &bytes)?) {
+    let (bytes, new) = origin.lock()?;
+    let (moved, note) = match (workflow::held()?, workflow::named(origin.folder(), &bytes)?) {
         (Held::Official(at), Some(to)) if at != to => (Some((at, to)), String::new()),
         (Held::Official(at), None) => (
             None,
@@ -427,7 +559,7 @@ fn update(cores: &Path, release: &Path, cache: Option<&Path>) -> Result<String, 
     let before = old.installed(cores)?;
     let after = new.path(cores)?;
     if !new.verified(&after)? {
-        new.install(&after, release)?;
+        origin.install(&new, &after)?;
     }
 
     let after = new.installed(cores)?;
@@ -851,12 +983,15 @@ impl Lock {
 
     fn install(&self, path: &Path, release: &Path) -> Result<(), Stop> {
         let file = release.join(format!("source-core-{}-{}", self.version, platform()));
-        let bytes = read(&file)?;
-        let (got, named) = (Fingerprint::of(&bytes).hex(), self.digest()?);
+        self.place(path, &read(&file)?, &file.display().to_string())
+    }
+
+    /// Keeps `bytes`, which came from `origin`, at `path` when they are the ones the lock names.
+    fn place(&self, path: &Path, bytes: &[u8], origin: &str) -> Result<(), Stop> {
+        let (got, named) = (Fingerprint::of(bytes).hex(), self.digest()?);
         if got != named {
             return Err(Stop::Failed(format!(
-                "{} has SHA-256 {got}, and the lock names {named}. Nothing was installed\n",
-                file.display()
+                "{origin} has SHA-256 {got}, and the lock names {named}. Nothing was installed\n"
             )));
         }
         let part = path.with_extension(format!("part-{}", std::process::id()));
@@ -866,7 +1001,7 @@ impl Lock {
         let result = path
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| write_program(&part, &bytes))
+            .and_then(|()| write_program(&part, bytes))
             .and_then(|()| {
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 {
@@ -1049,5 +1184,64 @@ fn difference(old: &BTreeMap<String, Vec<u8>>, new: &BTreeMap<String, Vec<u8>>) 
         "the package is the same, byte for byte\n".into()
     } else {
         format!("the package differs:\n{lines}")
+    }
+}
+
+#[cfg(all(test, unix, feature = "fetch"))]
+mod tests {
+    use super::*;
+
+    /// Every lock that check holds is one that it reads, under the version it is listed by.
+    #[test]
+    fn the_releases_that_check_knows_have_a_lock_it_reads() {
+        for (version, bytes) in TRUSTED {
+            assert_eq!(Lock::parse(bytes, Path::new(LOCK)).unwrap().version, version);
+        }
+        assert!(matches!(Origin::of(None, None), Ok(Origin::Trusted(lock)) if lock == TRUSTED[2].1));
+        assert_eq!(TRUSTED[2].0, DEFAULT);
+    }
+
+    /// The real releases are too large to keep here, so this one is made up and served from this machine.
+    #[test]
+    fn a_downloaded_core_is_kept_only_when_it_has_the_bytes_the_lock_names() {
+        const CORE: &str = "#!/bin/sh\necho made up\n";
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/releases/download/", server.server_addr());
+        let serving = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for body in [CORE, "other bytes"] {
+                let request = server.recv().unwrap();
+                asked.push(request.url().to_owned());
+                request.respond(tiny_http::Response::from_string(body)).unwrap();
+            }
+            asked
+        });
+        let lock = Lock {
+            version: "1.2.3-trial.1".into(),
+            commit: "a1".repeat(20),
+            sha256: BTreeMap::from([(platform(), Fingerprint::of(CORE.as_bytes()).hex())]),
+        };
+        let scratch = Scratch::new().unwrap();
+        let path = scratch.0.join("cores").join(lock.digest().unwrap());
+
+        let (bytes, url) = download(&lock, &base).unwrap();
+        lock.place(&path, &bytes, &url).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), CORE.as_bytes());
+        assert!(lock.verified(&path).unwrap());
+        assert_eq!(ask(&path, &scratch.0, &[]).unwrap(), Ok("made up\n".into()));
+
+        fs::remove_file(&path).unwrap();
+        let (bytes, url) = download(&lock, &base).unwrap();
+        let Err(Stop::Failed(said)) = lock.place(&path, &bytes, &url) else {
+            panic!("other bytes were kept");
+        };
+        assert!(said.contains(&url) && said.contains("Nothing was installed"), "{said}");
+        assert!(!path.exists());
+
+        let wanted = format!(
+            "/releases/download/v1.2.3-trial.1/source-core-1.2.3-trial.1-{}",
+            platform()
+        );
+        assert_eq!(serving.join().unwrap(), [wanted.clone(), wanted]);
     }
 }

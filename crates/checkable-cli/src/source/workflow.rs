@@ -144,21 +144,13 @@ mod tests {
     /// The locks as `checkablelaw/actions` holds them under `source-check/cores/`, each with the commit that added it.
     #[test]
     fn the_releases_from_before_one_named_its_source_check_keep_theirs() {
-        let pairs: [(&[u8], &str); 3] = [
-            (
-                include_bytes!("../../tests/source-check/0.19.0/Source.lock"),
-                "831695535aadfc1844d81acb3bb0e0922fe892fc",
-            ),
-            (
-                include_bytes!("../../tests/source-check/0.20.0-datasets.4/Source.lock"),
-                "af2d12c45fadf68479e7c982e65465cf68dc7f1d",
-            ),
-            (
-                include_bytes!("../../tests/source-check/0.20.0-article-span.2/Source.lock"),
-                "bb88f96a3a85c5c8cc0f559b3ac22f5442948e7b",
-            ),
+        let commits = [
+            "831695535aadfc1844d81acb3bb0e0922fe892fc",
+            "af2d12c45fadf68479e7c982e65465cf68dc7f1d",
+            "bb88f96a3a85c5c8cc0f559b3ac22f5442948e7b",
         ];
-        for (lock, commit) in pairs {
+        // Every release that check downloads has a Source check, so no update by download leaves a workflow behind.
+        for ((_, lock), commit) in TRUSTED.iter().zip(commits) {
             assert_eq!(named(None, lock).unwrap().as_deref(), Some(commit));
         }
         assert_eq!(named(None, b"another lock").unwrap(), None);

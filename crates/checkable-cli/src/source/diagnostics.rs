@@ -90,7 +90,12 @@ impl Issue {
             ),
             "core_not_installed" => (
                 "install_pinned_core",
-                "If the trusted release matching Source.lock is in ../release, run:\ncheck source install --from ../release",
+                "Run check source install first, with the same --cache if you gave one: it downloads the core of a release that check knows. Offline, or for another release, with the trusted release matching Source.lock in ../release, run:\ncheck source install --from ../release",
+                "installing-the-core",
+            ),
+            "core_download_failed" => (
+                "retry_or_use_local_release",
+                "Check the connection and run the command again. Or unpack the release yourself and give its folder with --from.",
                 "installing-the-core",
             ),
             "output_not_empty" => (

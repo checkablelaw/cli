@@ -21,8 +21,29 @@ const ATTRIBUTES: &str = ".gitattributes";
 /// The template's rules for the files above, which keep Git from changing their line endings.
 const RULES: &str = include_str!("../../init/.gitattributes");
 /// Writes the smallest Source that the core accepts, around an invented law, and never over a file that is there.
-pub(super) fn run(cores: &Path, name: &str, from: Option<&Path>, report: &mut Diagnostics) -> Result<String, Stop> {
+pub(super) fn run(
+    cores: &Path,
+    name: Option<&str>,
+    from: Option<&Path>,
+    version: Option<&str>,
+    report: &mut Diagnostics,
+) -> Result<String, Stop> {
     let root = folder(".")?;
+    let origin = Origin::of(from, version)?;
+    let derived = match name {
+        Some(_) => None,
+        None => Some(after(&root).ok_or_else(|| {
+            Usage("This folder's name gives no dataset name. Give one: check source init <name>".into())
+        })?),
+    };
+    let name = name.or(derived.as_deref()).unwrap_or_default();
+    let called = match &derived {
+        Some(name) => format!(
+            "The dataset is named {name}, after this folder. For another name, run check source init <name> in an \
+             empty folder.\n"
+        ),
+        None => String::new(),
+    };
     if !matches!(
         Path::new(name).components().collect::<Vec<_>>().as_slice(),
         [Component::Normal(_)]
@@ -56,30 +77,32 @@ pub(super) fn run(cores: &Path, name: &str, from: Option<&Path>, report: &mut Di
     }
     // The release is read to its end before a core is installed, so a release that can't be followed leaves nothing.
     let named = if spelled(&root, LOCK)?.is_empty() {
-        let Some(release) = from else {
-            return Err(Usage(format!(
-                "check downloads no core: unpack a release from {RELEASES}, and give its folder with check source init \
-                 <name> --from <folder>"
-            ))
-            .into());
-        };
-        let path = release.join(LOCK);
-        let bytes = read_lock(&path)?;
-        let lock = Lock::parse(&bytes, &path)?;
-        let named = workflow::named(Some(release), &bytes)?;
+        let (bytes, lock) = origin.lock()?;
+        reads_datasets(&bytes)?;
+        let named = workflow::named(origin.folder(), &bytes)?;
         if named.is_some() {
             clear(&root, [WORKFLOW].into_iter())?;
         }
         let core = lock.path(cores)?;
         if !lock.verified(&core)? {
-            lock.install(&core, release)?;
+            origin.install(&lock, &core)?;
         }
         files.insert(0, (LOCK.into(), bytes));
         named
     } else {
+        let bytes = read_lock(Path::new(LOCK))?;
+        let pinned = Lock::parse(&bytes, Path::new(LOCK))?;
+        if let Some(wanted) = version.filter(|wanted| *wanted != pinned.version) {
+            return Err(Stop::Failed(format!(
+                "{LOCK} here pins {}, and init keeps a lock that is there. Leave out --version {wanted}, and change \
+                 the core afterwards with check source update. Nothing was written\n",
+                pinned.name()
+            )));
+        }
+        reads_datasets(&bytes)?;
         // Only after this does the release hold the lock of this Source.
         install(cores, from)?;
-        let named = workflow::named(from, &read_lock(Path::new(LOCK))?)?;
+        let named = workflow::named(from, &bytes)?;
         if named.is_some() {
             clear(&root, [WORKFLOW].into_iter())?;
         }
@@ -95,7 +118,7 @@ pub(super) fn run(cores: &Path, name: &str, from: Option<&Path>, report: &mut Di
         .and_then(|()| test(cores, None, report));
     match done {
         Ok(said) => Ok(format!(
-            "{}{said}This dataset is invented. Replace the example and its rights evidence before sharing.\n\
+            "{}{said}{called}This dataset is invented. Replace the example and its rights evidence before sharing.\n\
              Git keeps the four example files in datasets/{name}/originals/EX-LANTERN/, which no publisher serves, and \
              ignores every other file under originals/. Keep downloaded files out of Git.\n\
              {}{}",
@@ -136,6 +159,34 @@ pub(super) fn run(cores: &Path, name: &str, from: Option<&Path>, report: &mut Di
             })
         }
     }
+}
+
+/// Stops for the core that reads no datasets, before it is installed: the Source that init writes has one, and that
+/// core's own refusal names no core that reads it.
+fn reads_datasets(lock: &[u8]) -> Result<(), Usage> {
+    if lock != BEFORE_DATASETS {
+        return Ok(());
+    }
+    Err(Usage(format!(
+        "source-core {} reads no datasets, and the Source that init writes has one. Start on {} or {DEFAULT}: leave out \
+         --version for {DEFAULT}, or give the folder of such a release with --from. Nothing was written",
+        TRUSTED[0].0, TRUSTED[1].0
+    )))
+}
+
+/// A dataset name after the folder's own: its ASCII letters and digits in lowercase, with one `-` for whatever stands
+/// between them. Every core takes such a name.
+fn after(root: &Path) -> Option<String> {
+    let mut name = String::new();
+    for c in root.file_name()?.to_str()?.chars() {
+        if c.is_ascii_alphanumeric() {
+            name.push(c.to_ascii_lowercase());
+        } else if !name.is_empty() && !name.ends_with('-') {
+            name.push('-');
+        }
+    }
+    let name = name.trim_end_matches('-');
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// Stops when something is where one of `files` has to go.

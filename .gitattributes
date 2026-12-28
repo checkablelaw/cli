@@ -1,5 +1,6 @@
 crates/checkable-cli/tests/locks/** -text
 crates/checkable-cli/tests/source-check/** -text
+crates/checkable-cli/cores/** -text
 crates/checkable-cli/guides/** -text
 crates/checkable-cli/init/** -text
 crates/checkable-cli/init/**/*.pdf binary
