@@ -482,7 +482,7 @@ fn a_later_records_reader_can_fail_during_placement() {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     let scratch = Scratch::new().unwrap();
-    let root = &scratch.0;
+    let root = &scratch.0.canonicalize().unwrap();
     let core = root.join("core");
     fs::write(&core, r#"#!/bin/sh
 case "$1" in
