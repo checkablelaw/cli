@@ -913,6 +913,39 @@ fn a_build_with_unreleased_changes_does_not_carry_the_version_of_a_release() {
 }
 
 #[test]
+fn the_changelog_dates_every_release() {
+    let changelog = include_str!("../../../CHANGELOG.md");
+    let headings: Vec<&str> = changelog
+        .lines()
+        .filter_map(|line| line.strip_prefix("## ["))
+        .filter(|heading| !heading.starts_with("Unreleased]"))
+        .collect();
+    assert!(
+        headings.iter().any(|heading| heading.starts_with("0.2.0]")),
+        "{headings:?}"
+    );
+    for heading in headings {
+        let (version, rest) = heading.split_once(']').expect(heading);
+        if version.contains('-') {
+            continue;
+        }
+        let date = rest.strip_prefix(" - ").unwrap_or_default().as_bytes();
+        let dated = date.len() == 10
+            && date.iter().enumerate().all(|(at, byte)| {
+                if at == 4 || at == 7 {
+                    *byte == b'-'
+                } else {
+                    byte.is_ascii_digit()
+                }
+            });
+        assert!(
+            dated,
+            "## [{heading}: a release takes its date, as in ## [{version}] - 2026-12-27"
+        );
+    }
+}
+
+#[test]
 fn json_holds_for_a_command_line_that_does_not_parse() {
     let out = check(&["--json", "--bogus"]);
     assert_eq!(out.status.code(), Some(2));

@@ -57,7 +57,7 @@ Outside a matching Dutch BWB work, `windows_as_stated_now` is not checked. The t
 - BWB citations dated on the manifest's generation day use the exact generation instant. For earlier generations the CLI extends the current EU summer-time rule backwards. A different knowledge date before 1996 or an unavailable calendar day gives insufficient evidence, separately from a date beyond the manifest's knowledge.
 - `check law --source` reports `checks.validity.windows_as_stated_now` for Dutch BWB works. When the knowledge date precedes the manifest read day, a missing, incorrect or repeated warning now contradicts the citation (exit 1 instead of 0). An unconfirmed edition or an unknown, impossible or premature read day gives insufficient evidence (exit 3 if nothing contradicts the citation). A single correct warning is also accepted on the read day.
 
-## [0.4.0]
+## [0.4.0] - 2026-12-27
 
 **Changed**
 - In a terminal, `check` shows common starting points and `check --help` gives the full reference. `check docs` renders Markdown, `check law` groups single-citation results, and Source checks show recovery steps. Use `--raw` with `docs` or `law` for the original text. Piping output omits terminal styling.
@@ -69,7 +69,7 @@ Outside a matching Dutch BWB work, `windows_as_stated_now` is not checked. The t
 - `check source test` and `build` distinguish a missing lock, a changed input and a busy destination. `--json` gives separate diagnostics and warnings, recovery steps and guide references. A successful build reports the pin of each package.
 - `check docs` and MCP `read_docs` read the same offline guides. `check --supports --json` describes the command tree. `check source build --help` shows just that command.
 
-## [0.3.0]
+## [0.3.0] - 2026-12-27
 
 **Added**
 - Integrity reports document and passage fingerprints separately for a single citation. A missing passage fingerprint leaves passage identity open even when the citation passes VLRS.

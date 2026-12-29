@@ -68,6 +68,8 @@ The release workflow builds with one exact Rust, 1.88.0, because another version
 
 Between releases, `main` has a version that ends in `-dev`, such as `0.5.0-dev`, so `check --version` tells a build of `main` from every release. Before a tag, set the release's version in `Cargo.toml`, run `cargo update --workspace --offline` for `Cargo.lock`, and give the notes under `## [Unreleased]` in `CHANGELOG.md` that version as their heading. The release workflow stops when the tag and the version differ, and `cargo test` fails when the changelog has unreleased changes under a released version.
 
+The heading of a release also takes the day it's published, as in `## [0.4.0] - 2026-12-27`, and `cargo test` fails on a release without one. The heading of a pre-release, such as `## [0.5.0-datasets.2]`, may have a date or go without.
+
 A version with a SemVer pre-release part, such as `0.2.0-beta.1`, becomes a pre-release on GitHub, so it is never the latest release. After 0.1.0, the release workflow never changes a release that exists. Don't run the workflow for 0.1.0 again: GitHub then uses the workflow of that tag, which replaces the published files. When a run stops halfway and leaves a draft, delete the draft on GitHub and run the workflow again.
 
 ## Tests
